@@ -328,6 +328,16 @@ function OverviewContent({
                 <span>•</span>
                 <span className="text-emerald-600 font-medium">{tPage('liveStatus')}</span>
               </div>
+
+              <Link
+                href={`/pay/${encodeURIComponent(paymentLink.id)}/poster`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 px-3 py-2 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                <span aria-hidden="true">▧</span>
+                {tPage('printPoster')}
+              </Link>
             </div>
           </div>
         </div>

@@ -9,7 +9,7 @@ import { generateReceiptPdf } from "@/lib/pdfReceipt";
 import { useBranding, useBusinessProfile, useSendTestReceipt, useUpdateBranding } from "@/lib/api/hooks/useSettings";
 import { getMerchantUser } from "@/lib/storage";
 import type { Branding } from "@/lib/types/settings";
-import type { Payment } from "@/lib/types";
+import type { PaymentRecord } from "@/lib/types";
 import { brandingSchema, type BrandingValues } from "@/lib/validation/settings";
 import { CheckoutPreview } from "./CheckoutPreview";
 import { Field, FormActions, SettingsError, SettingsLoading, SettingsSection, fieldInputClass } from "./form-fields";
@@ -34,13 +34,13 @@ function toFormValues(branding: Branding): BrandingValues {
 }
 
 /** A representative payment used only to render the receipt preview/test send — never persisted. */
-function sampleReceiptPayment(businessName: string, supportEmail: string): Payment {
+function sampleReceiptPayment(businessName: string, supportEmail: string): PaymentRecord {
   return {
     id: "pay_preview_sample",
     date: new Date().toISOString(),
     amount: 25,
     asset: "USDC",
-    status: "COMPLETED",
+    status: "completed",
     customerEmail: "customer@example.com",
     customerWallet: "GDQP2KPQGKIHYJGXNUIYOMHARUARCA7DJT5FO2FFOOKY3IF5IS2RVSQF",
     merchantId: "merch_preview",

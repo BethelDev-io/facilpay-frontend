@@ -36,10 +36,20 @@ function hexToPdfColor(hex: string | undefined, fallback: string): string {
  * `branding` lets a merchant's accent colour, footer text and support
  * contact (set under Settings → Branding) override the defaults.
  */
-export function generateReceiptPdf(payment: PaymentRecord): Blob {
+export function generateReceiptPdf(
+  payment: PaymentRecord,
+  branding: ReceiptPdfBranding = {}
+): Blob {
   const stellarUrl =
     payment.stellarExpertUrl ||
     `https://stellar.expert/explorer/testnet/tx/${payment.txHash}`;
+  const accentColor = hexToPdfColor(branding.accentColor, '55C2FF');
+  const footerLine1 = escapePdfText(branding.footerText || 'Thank you for your payment.');
+  const footerLine2 = escapePdfText(
+    branding.supportContact
+      ? `Need help? Contact ${branding.supportContact}`
+      : 'Securely processed by FacilPay.'
+  );
 
   // PDF Page Dimensions: A4 (595.28 x 841.89 points)
   const pageWidth = 595.28;
@@ -64,9 +74,7 @@ export function generateReceiptPdf(payment: PaymentRecord): Blob {
   // In PDF, origin (0,0) is bottom-left
   // The Stellar Expert link will be placed around y = 245 to 265
   const linkX1 = 50;
-  const linkY1 = 230;
   const linkX2 = 545;
-  const linkY2 = 250;
 
   // Stream content using standard PDF operators:
   // rg = set fill color (RGB 0..1), RG = set stroke color
@@ -400,7 +408,7 @@ export function generateReceiptPdf(payment: PaymentRecord): Blob {
   // Object 7: Interactive URI Link Annotation for Stellar Expert
   // Link coordinates match the Stellar Expert URL location
   objects.push(
-    `7 0 obj\n<< /Type /Annot /Subtype /Link /Rect [${linkX1} ${pageHeight - 618} ${linkX2} ${pageHeight - 598}] /Border [0 0 0] /A << /Type /Action /S /URI /URI (${stellarUrl}) >> >>\nendobj\n`
+    `7 0 obj\n<< /Type /Annot /Subtype /Link /Rect [${linkX1} ${pageHeight - 618} ${linkX2} ${pageHeight - 598}] /Border [0 0 0] /A << /Type /Action /S /URI /URI (${escapePdfText(stellarUrl)}) >> >>\nendobj\n`
   );
 
   // Calculate byte offsets for XREF table
@@ -453,5 +461,10 @@ export function downloadPaymentReceipt(payment: PaymentRecord): void {
  * Triggers native browser print dialog with print-optimized styles for the receipt.
  */
 export function printPaymentReceipt(): void {
+  printCurrentDocument();
+}
+
+/** Opens the browser print dialog for the current print-optimized page. */
+export function printCurrentDocument(): void {
   window.print();
 }
