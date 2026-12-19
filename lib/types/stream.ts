@@ -15,6 +15,8 @@ export interface PaymentItem {
   asset_type: string;
   asset_code: string;
   asset_issuer?: string;
+  memo?: string;
+  memo_type?: string;
   from: string;
   to: string;
   amount: string;

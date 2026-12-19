@@ -11,6 +11,17 @@ export interface PriceEstimate {
   isUnavailable: boolean;
 }
 
+/** Returns whether a quote expiry timestamp is invalid or has been reached. */
+export function isQuoteExpired(expiresAt: number, now = Date.now()): boolean {
+  return !Number.isFinite(expiresAt) || expiresAt <= now;
+}
+
+/** Returns whole seconds remaining, rounded up so a live quote never shows zero early. */
+export function quoteSecondsRemaining(expiresAt: number, now = Date.now()): number {
+  if (isQuoteExpired(expiresAt, now)) return 0;
+  return Math.ceil((expiresAt - now) / 1000);
+}
+
 // Configurable benchmark prices (updated with live fetch fallback)
 export const DEFAULT_PRICE_FEEDS: Record<string, number> = {
   USDC: 1.0,

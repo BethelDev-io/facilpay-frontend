@@ -1,4 +1,29 @@
-import type { BillingInterval, RecurringPlan, Subscription } from "@/lib/types";
+import type { BillingInterval, RecurringPlan, Subscription, SubscriptionPayment } from "@/lib/types";
+
+export const SUBSCRIPTIONS_STORAGE_KEY = "facilpay_subscriptions";
+
+function readStoredSubscriptions(): Subscription[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const value = window.localStorage.getItem(SUBSCRIPTIONS_STORAGE_KEY);
+    return value ? JSON.parse(value) as Subscription[] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getStoredSubscriptions(): Subscription[] {
+  return readStoredSubscriptions() ?? INITIAL_SUBSCRIPTIONS;
+}
+
+export function saveStoredSubscriptions(subscriptions: Subscription[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SUBSCRIPTIONS_STORAGE_KEY, JSON.stringify(subscriptions));
+  } catch {
+    // The app can continue with in-memory state when storage is unavailable.
+  }
+}
 
 export const INITIAL_RECURRING_PLANS: RecurringPlan[] = [
   {
@@ -38,6 +63,12 @@ export const INITIAL_SUBSCRIPTIONS: Subscription[] = [
     id: "sub_01J8F4X9",
     customerName: "Maya Chen",
     customerEmail: "maya@northstar.studio",
+    portalToken: "maya-northstar",
+    payoutWalletAddress: "GDQP2KPQGKIHYJGXNUIYOMHARUARCA7DJT5FO2FFOOKY3IF5IS2RVSQF",
+    paymentHistory: [
+      { id: "pay_sub01_20260921", date: "2026-09-21T12:00:00.000Z", amount: 49, asset: "USDC", status: "PAID" },
+      { id: "pay_sub01_20260821", date: "2026-08-21T12:00:00.000Z", amount: 49, asset: "USDC", status: "PAID" },
+    ],
     planId: "plan_starter_monthly",
     amount: 49,
     asset: "USDC",
@@ -51,6 +82,11 @@ export const INITIAL_SUBSCRIPTIONS: Subscription[] = [
     id: "sub_01J9A2M7",
     customerName: "Omar Ibrahim",
     customerEmail: "omar@orbitworks.io",
+    portalToken: "omar-orbitworks",
+    payoutWalletAddress: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+    paymentHistory: [
+      { id: "pay_sub02_20260712", date: "2026-07-12T09:30:00.000Z", amount: 399, asset: "USDC", status: "PAID" },
+    ],
     planId: "plan_growth_quarterly",
     amount: 399,
     asset: "USDC",
@@ -64,6 +100,12 @@ export const INITIAL_SUBSCRIPTIONS: Subscription[] = [
     id: "sub_01J9P8B3",
     customerName: "Sofia Laurent",
     customerEmail: "sofia@atelier-lumiere.fr",
+    portalToken: "sofia-atelier",
+    payoutWalletAddress: "GDMDRG2Q6D2E2YQ7I7M3YQJ4Q5JZ5JQJH6J7N3Q2J3M5P7S9K",
+    paymentHistory: [
+      { id: "pay_sub03_20260908", date: "2026-09-08T08:00:00.000Z", amount: 89, asset: "EURC", status: "FAILED" },
+      { id: "pay_sub03_20260808", date: "2026-08-08T08:00:00.000Z", amount: 89, asset: "EURC", status: "PAID" },
+    ],
     planId: "plan_euro_monthly",
     amount: 89,
     asset: "EURC",
@@ -77,6 +119,11 @@ export const INITIAL_SUBSCRIPTIONS: Subscription[] = [
     id: "sub_01J9W5T1",
     customerName: "Eli Brooks",
     customerEmail: "eli@fieldnote.design",
+    portalToken: "eli-fieldnote",
+    payoutWalletAddress: "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5ZXNQ5Q5U5R5B7H4T7Q",
+    paymentHistory: [
+      { id: "pay_sub04_20260603", date: "2026-06-03T16:00:00.000Z", amount: 49, asset: "USDC", status: "PAID" },
+    ],
     planId: "plan_starter_monthly",
     amount: 49,
     asset: "USDC",
@@ -115,4 +162,45 @@ export function billingIntervalLabel(interval: BillingInterval): string {
     yearly: "Yearly",
   };
   return labels[interval];
+}
+
+export function createSubscriptionPortalToken(subscriptionId: string): string {
+  return `${subscriptionId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function getSubscriptionByPortalToken(token: string): Subscription | null {
+  if (!token) return null;
+  return getStoredSubscriptions().find((subscription) => subscription.portalToken === token) ?? null;
+}
+
+export function getSubscriptionPaymentHistory(subscription: Subscription): SubscriptionPayment[] {
+  return [...(subscription.paymentHistory ?? [])].sort((left, right) => right.date.localeCompare(left.date));
+}
+
+export function cancelSubscriptionAtPeriodEnd(subscriptionId: string): Subscription | null {
+  const subscriptions = getStoredSubscriptions();
+  const subscription = subscriptions.find((item) => item.id === subscriptionId);
+  if (!subscription) return null;
+
+  const updated: Subscription = {
+    ...subscription,
+    cancelAtPeriodEnd: true,
+    status: "CANCELLED",
+  };
+  saveStoredSubscriptions(subscriptions.map((item) => item.id === subscriptionId ? updated : item));
+  return updated;
+}
+
+export function updateSubscriptionPayoutWallet(subscriptionId: string, walletAddress: string): Subscription | null {
+  if (!walletAddress.trim()) return null;
+  const subscriptions = getStoredSubscriptions();
+  const subscription = subscriptions.find((item) => item.id === subscriptionId);
+  if (!subscription) return null;
+
+  const updated: Subscription = {
+    ...subscription,
+    payoutWalletAddress: walletAddress.trim(),
+  };
+  saveStoredSubscriptions(subscriptions.map((item) => item.id === subscriptionId ? updated : item));
+  return updated;
 }

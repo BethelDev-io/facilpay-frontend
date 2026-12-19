@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { calculateTotalPortfolioUsd, DEFAULT_PRICE_FEEDS, getFiatEstimate } from './prices';
+import {
+  calculateTotalPortfolioUsd,
+  DEFAULT_PRICE_FEEDS,
+  getFiatEstimate,
+  isQuoteExpired,
+  quoteSecondsRemaining,
+} from './prices';
 
 describe('Prices', () => {
+  describe('quote expiry', () => {
+    it('treats invalid and reached expiry timestamps as expired', () => {
+      expect(isQuoteExpired(Number.NaN, 1_000)).toBe(true);
+      expect(isQuoteExpired(999, 1_000)).toBe(true);
+      expect(isQuoteExpired(1_000, 1_000)).toBe(true);
+      expect(isQuoteExpired(1_001, 1_000)).toBe(false);
+    });
+
+    it('rounds remaining quote time up and clamps expired quotes to zero', () => {
+      expect(quoteSecondsRemaining(2_001, 1_000)).toBe(2);
+      expect(quoteSecondsRemaining(1_000, 1_000)).toBe(0);
+    });
+  });
+
   describe('getFiatEstimate', () => {
     it('calculates USD estimate for USDC correctly', () => {
       const est = getFiatEstimate('USDC', 100);
