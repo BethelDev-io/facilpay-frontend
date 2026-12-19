@@ -106,6 +106,16 @@ export const payoutKeys = {
   detail: (id: string)             => [...payoutKeys.all(), "detail", id]    as const,
 } as const;
 
+// ─── Products ──────────────────────────────────────────────────────────────────
+
+export const productKeys = {
+  all: ()                          => ["products"]                           as const,
+  lists: ()                        => [...productKeys.all(), "list"]         as const,
+  list: (params: PaginationParams) => [...productKeys.lists(), params]       as const,
+  details: ()                      => [...productKeys.all(), "detail"]       as const,
+  detail: (id: string)             => [...productKeys.details(), id]         as const,
+} as const;
+
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 
 export const dashboardKeys = {

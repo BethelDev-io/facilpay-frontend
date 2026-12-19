@@ -21,3 +21,4 @@ export * from "./asset";
 export * from "./export";
 export * from "./subscription";
 export * from "./stream";
+export * from "./product";

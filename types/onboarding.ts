@@ -50,6 +50,8 @@ export interface PaymentLinkData {
   useCount?: number;
   /** ISO 8601 datetime after which this link stops accepting payments. null = never expires. */
   expiresAt?: string | null;
+  /** Catalog products included in this link. Archived products remain valid for existing links. */
+  productIds?: string[];
 }
 
 export interface OnboardingState {

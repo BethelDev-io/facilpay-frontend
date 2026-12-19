@@ -6,6 +6,7 @@ import {
   Inbox,
   LayoutDashboard,
   Lock,
+  Package,
   RotateCcw,
   Settings,
   Tag,
@@ -24,6 +25,7 @@ export interface NavItem {
 export const DASHBOARD_NAV_ITEMS: NavItem[] = [
   { label: "overview", href: "/overview", icon: LayoutDashboard },
   { label: "payments", href: "/payments", icon: CreditCard },
+  { label: "products", href: "/products", icon: Package },
   { label: "refunds", href: "/refunds", icon: RotateCcw },
   { label: "escrow", href: "/escrow", icon: Lock },
   { label: "coupons", href: "/coupons", icon: Tag },

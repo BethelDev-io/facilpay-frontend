@@ -3,9 +3,11 @@
 import React, { useState, useEffect, useId } from 'react';
 import { PaymentLinkData, BrandingDetails } from '@/types/onboarding';
 import { generateQRSvg } from '@/lib/qr';
-import { toDecimalString } from '@/lib/i18n/format';
+import { assetDecimals, roundTo, toDecimalString } from '@/lib/i18n/format';
 import { calculateTax, enteredAmount, formatTaxLabel, toAssetAmountString } from '@/lib/tax';
 import { useTaxRates } from '@/lib/tax-store';
+import { useProducts } from '@/lib/api/hooks';
+import type { Product } from '@/lib/types';
 
 interface StepPaymentLinkProps {
   branding: BrandingDetails;
@@ -39,8 +41,14 @@ export default function StepPaymentLink({
   const [expiresAt, setExpiresAt] = useState<string>(
     initialData.expiresAt ? initialData.expiresAt.slice(0, 16) : ''
   );
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>(
+    initialData.productIds ?? []
+  );
+  const [productError, setProductError] = useState('');
 
   const taxRates = useTaxRates();
+  const productsQuery = useProducts({ page: 1, pageSize: 100 });
+  const products = productsQuery.data?.data ?? [];
   const [taxRateId, setTaxRateId] = useState<string>(initialData.tax?.rateId ?? '');
   const selectedTaxRate = taxRates.find((r) => r.id === taxRateId);
   const parsedAmount = parseFloat(amount);
@@ -93,7 +101,9 @@ export default function StepPaymentLink({
       id: linkId,
       title: title.trim(),
       // Always the amount the customer pays (tax included when a rate is applied)
-      amount: tax ? toAssetAmountString(tax.total, currency) : toDecimalString(amount, 2),
+      amount: tax
+        ? toAssetAmountString(tax.total, currency)
+        : toDecimalString(amount, assetDecimals(currency).maximumFractionDigits),
       currency,
       description: description.trim(),
       paymentUrl: payUrl,
@@ -103,6 +113,7 @@ export default function StepPaymentLink({
       maxUses: maxUses !== '' ? parseInt(maxUses, 10) : null,
       useCount: 0,
       expiresAt: expiresAt !== '' ? new Date(expiresAt).toISOString() : null,
+      ...(selectedProductIds.length > 0 ? { productIds: selectedProductIds } : {}),
     };
 
     setPaymentData(newPaymentLink);
@@ -152,6 +163,46 @@ export default function StepPaymentLink({
     }
   };
 
+  const applyProducts = (productIds: string[]) => {
+    const selected = productIds
+      .map((id) => products.find((product) => product.id === id))
+      .filter((product): product is Product => Boolean(product));
+    if (selected.length === 0) return;
+
+    const selectedAsset = selected[0].asset;
+    const decimals = assetDecimals(selectedAsset).maximumFractionDigits;
+    const total = roundTo(
+      selected.reduce((sum, product) => sum + product.price, 0),
+      decimals
+    );
+    setTitle(selected.map((product) => product.name).join(', '));
+    setDescription(selected.map((product) => product.description).filter(Boolean).join('\n'));
+    setAmount(toDecimalString(total, decimals));
+    setCurrency(selectedAsset);
+  };
+
+  const toggleProduct = (product: Product) => {
+    setProductError('');
+    const isSelected = selectedProductIds.includes(product.id);
+    if (isSelected) {
+      const nextIds = selectedProductIds.filter((id) => id !== product.id);
+      setSelectedProductIds(nextIds);
+      applyProducts(nextIds);
+      return;
+    }
+    if (product.status === 'archived') return;
+    const selected = selectedProductIds
+      .map((id) => products.find((item) => item.id === id))
+      .filter((item): item is Product => Boolean(item));
+    if (selected.some((item) => item.asset !== product.asset)) {
+      setProductError('Selected products must use the same asset.');
+      return;
+    }
+    const nextIds = [...selectedProductIds, product.id];
+    setSelectedProductIds(nextIds);
+    applyProducts(nextIds);
+  };
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6 animate-fadeIn">
       {/* Header */}
@@ -167,6 +218,64 @@ export default function StepPaymentLink({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Form Details */}
         <div className="lg:col-span-7 space-y-4">
+          {/* Product Catalog */}
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 mb-1.5">
+              Products (Optional)
+            </label>
+            <div className="rounded-xl border border-zinc-300 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-900">
+              {productsQuery.isPending ? (
+                <p className="text-xs text-zinc-500">Loading products…</p>
+              ) : productsQuery.isError ? (
+                <p className="text-xs text-rose-500">Could not load products.</p>
+              ) : products.length === 0 ? (
+                <p className="text-xs text-zinc-500">No products have been created yet.</p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {products.map((product) => {
+                    const selected = selectedProductIds.includes(product.id);
+                    const disabled = product.status === 'archived' && !selected;
+                    return (
+                      <label
+                        key={product.id}
+                        className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs ${
+                          disabled
+                            ? 'cursor-not-allowed border-zinc-200 opacity-60 dark:border-zinc-800'
+                            : 'cursor-pointer border-zinc-200 hover:border-sky-300 dark:border-zinc-800'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          disabled={disabled}
+                          onChange={() => toggleProduct(product)}
+                          className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-sky-600"
+                        />
+                        <span className="min-w-0">
+                          <span className="block font-semibold text-zinc-800 dark:text-zinc-200">
+                            {product.name}
+                            {product.status === 'archived' && ' (Archived)'}
+                          </span>
+                          <span className="block text-zinc-500">
+                            {toDecimalString(
+                              product.price,
+                              assetDecimals(product.asset).maximumFractionDigits
+                            )}{' '}
+                            {product.asset}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            {productError && <p className="mt-1 text-xs text-rose-500">{productError}</p>}
+            <p className="mt-1 text-[11px] text-zinc-400">
+              Select one or more active products with the same asset.
+            </p>
+          </div>
+
           {/* Link Title */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 mb-1.5">
@@ -198,8 +307,8 @@ export default function StepPaymentLink({
               <div className="relative">
                 <input
                   type="number"
-                  step="0.01"
-                  min="0.01"
+                  step={10 ** -assetDecimals(currency).maximumFractionDigits}
+                  min={10 ** -assetDecimals(currency).maximumFractionDigits}
                   placeholder="10.00"
                   value={amount}
                   onChange={(e) => {

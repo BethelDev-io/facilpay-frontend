@@ -24,6 +24,7 @@ import {
   MERCHANT_FIXTURE,
   TEAM_FIXTURES,
   PAYOUT_FIXTURES,
+  PRODUCT_FIXTURES,
   getAnalyticsInsightsFixture,
   getLinkAnalyticsFixture,
   paginate,
@@ -420,6 +421,53 @@ const payoutHandlers = [
       ...body,
     };
     return HttpResponse.json(stub, { status: 201 });
+  }),
+];
+
+// ─── Products ──────────────────────────────────────────────────────────────────
+
+let products = PRODUCT_FIXTURES.map((product) => ({ ...product }));
+
+const productHandlers = [
+  http.get(`${base}/products`, async ({ request }) => {
+    await delay(LATENCY);
+    const url = new URL(request.url);
+    const page = Number(url.searchParams.get("page") ?? 1);
+    const pageSize = Number(url.searchParams.get("pageSize") ?? 100);
+    return HttpResponse.json(paginate(products, page, pageSize));
+  }),
+
+  http.post(`${base}/products`, async ({ request }) => {
+    await delay(LATENCY);
+    const body = await request.json() as Record<string, unknown>;
+    const now = new Date().toISOString();
+    const product = {
+      ...body,
+      id: `prod_${Date.now().toString(36)}`,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    };
+    products = [product as (typeof products)[number], ...products];
+    return HttpResponse.json(product, { status: 201 });
+  }),
+
+  http.patch(`${base}/products/:id`, async ({ params, request }) => {
+    await delay(LATENCY);
+    const index = products.findIndex((product) => product.id === params.id);
+    if (index === -1) {
+      return HttpResponse.json(
+        { code: "not_found", message: "Product not found." },
+        { status: 404 },
+      );
+    }
+    const body = await request.json() as Record<string, unknown>;
+    products[index] = {
+      ...products[index],
+      ...body,
+      updatedAt: new Date().toISOString(),
+    } as (typeof products)[number];
+    return HttpResponse.json(products[index]);
   }),
 ];
 
@@ -987,4 +1035,5 @@ export const handlers = [
   ...settingsHandlers,
   ...paymentLinkHandlers,
   ...couponHandlers,
+  ...productHandlers,
 ];
