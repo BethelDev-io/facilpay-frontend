@@ -17,6 +17,7 @@ import type { Webhook, WebhookDelivery } from "@/lib/types/webhook";
 import type { ApiKey }    from "@/lib/types/apiKey";
 import type { Merchant, TeamMember } from "@/lib/types/merchant";
 import type { Payout }    from "@/lib/types/payout";
+import type { Product }   from "@/lib/types/product";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -352,6 +353,55 @@ export const PAYOUT_FIXTURES: Payout[] = [
     updatedAt: "2026-09-25T10:30:00Z",
     completedAt: "2026-09-25T10:30:00Z",
     note: "Weekly settlement",
+  },
+];
+
+// ─── Products ──────────────────────────────────────────────────────────────────
+
+export const PRODUCT_FIXTURES: Product[] = [
+  {
+    id: "prod_coffee",
+    name: "Coffee & Pastry",
+    description: "Fresh coffee with a locally baked pastry.",
+    imageUrl: null,
+    price: 12,
+    asset: "USDC",
+    status: "active",
+    createdAt: "2026-09-01T09:00:00Z",
+    updatedAt: "2026-09-01T09:00:00Z",
+  },
+  {
+    id: "prod_workshop",
+    name: "Design Workshop",
+    description: "A two-hour remote product design workshop.",
+    imageUrl: null,
+    price: 89.5,
+    asset: "EURC",
+    status: "active",
+    createdAt: "2026-09-04T11:30:00Z",
+    updatedAt: "2026-09-04T11:30:00Z",
+  },
+  {
+    id: "prod_support",
+    name: "Priority Support",
+    description: "One month of priority merchant support.",
+    imageUrl: null,
+    price: 25.1234567,
+    asset: "XLM",
+    status: "active",
+    createdAt: "2026-09-10T14:00:00Z",
+    updatedAt: "2026-09-10T14:00:00Z",
+  },
+  {
+    id: "prod_old_bundle",
+    name: "Legacy Bundle",
+    description: "An archived bundle kept for existing links.",
+    imageUrl: null,
+    price: 40,
+    asset: "USDC",
+    status: "archived",
+    createdAt: "2026-08-10T08:00:00Z",
+    updatedAt: "2026-10-01T08:00:00Z",
   },
 ];
 

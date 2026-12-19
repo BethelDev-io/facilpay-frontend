@@ -81,6 +81,7 @@ If you add an automated E2E suite, include the runner, a documented setup comman
 
 - [Testing guide](docs/testing.md): where tests go, how to run one, watch mode, MSW setup and Playwright debugging.
 - [Adding API endpoints](docs/adding-api-endpoints.md): types, query keys, hooks, MSW mocks and error handling for a new resource.
+- [Internationalization](docs/i18n.md): message keys, adding locales, locale-aware formatting and parity checks.
 
 ## Pull Requests
 
