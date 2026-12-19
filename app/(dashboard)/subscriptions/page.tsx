@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
-import { Archive, Ban, CalendarClock, Check, CircleAlert, Pause, Play, Plus, X } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Archive, Ban, CalendarClock, Check, CircleAlert, Copy, Pause, Play, Plus, X } from "lucide-react";
 import type { AssetType, BillingInterval, RecurringPlan, Subscription, SubscriptionStatus } from "@/lib/types";
-import { billingIntervalLabel, INITIAL_RECURRING_PLANS, INITIAL_SUBSCRIPTIONS, nextBillingDate } from "@/lib/subscriptions";
+import { billingIntervalLabel, createSubscriptionPortalToken, getStoredSubscriptions, INITIAL_RECURRING_PLANS, INITIAL_SUBSCRIPTIONS, nextBillingDate, saveStoredSubscriptions } from "@/lib/subscriptions";
 
 type PageTab = "subscriptions" | "plans";
 type CreateKind = "subscription" | "plan";
@@ -50,6 +50,7 @@ export default function SubscriptionsPage() {
   const [tab, setTab] = useState<PageTab>("subscriptions");
   const [plans, setPlans] = useState<RecurringPlan[]>(INITIAL_RECURRING_PLANS);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>(INITIAL_SUBSCRIPTIONS);
+  const [subscriptionStoreLoaded, setSubscriptionStoreLoaded] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<SubscriptionStatus | "ALL">("ALL");
   const [planFilter, setPlanFilter] = useState("ALL");
@@ -65,6 +66,15 @@ export default function SubscriptionsPage() {
   const [customerEmail, setCustomerEmail] = useState("");
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [billingStart, setBillingStart] = useState("");
+
+  useEffect(() => {
+    setSubscriptions(getStoredSubscriptions());
+    setSubscriptionStoreLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (subscriptionStoreLoaded) saveStoredSubscriptions(subscriptions);
+  }, [subscriptions, subscriptionStoreLoaded]);
 
   const activePlans = plans.filter((plan) => plan.status === "ACTIVE");
   const activeCount = subscriptions.filter((subscription) => subscription.status === "ACTIVE").length;
@@ -147,10 +157,14 @@ export default function SubscriptionsPage() {
       return;
     }
 
+    const subscriptionId = `sub_${Date.now().toString(36)}`;
     const subscription: Subscription = {
-      id: `sub_${Date.now().toString(36)}`,
+      id: subscriptionId,
       customerName: customerName.trim(),
       customerEmail: customerEmail.trim(),
+      portalToken: createSubscriptionPortalToken(subscriptionId),
+      payoutWalletAddress: "",
+      paymentHistory: [],
       planId: plan.id,
       amount: plan.amount,
       asset: plan.asset,
@@ -181,7 +195,7 @@ export default function SubscriptionsPage() {
 
   const handleCancelSubscription = (id: string) => {
     setSubscriptions((current) => current.map((item) => item.id === id
-      ? { ...item, status: "CANCELLED", nextBillingAt: null }
+      ? { ...item, status: "CANCELLED", cancelAtPeriodEnd: true }
       : item));
   };
 
@@ -294,6 +308,20 @@ export default function SubscriptionsPage() {
                       <td className="px-4 py-3"><span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusStyle(subscription.status)}`}>{readableStatus(subscription.status)}</span></td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-1">
+                          {subscription.portalToken && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const url = `${window.location.origin}/portal/${subscription.portalToken}`;
+                                void navigator.clipboard.writeText(url);
+                              }}
+                              aria-label={`Copy portal link for ${subscription.customerName}`}
+                              title="Copy portal link"
+                              className="rounded-md p-2 text-zinc-500 hover:bg-sky-50 hover:text-sky-700"
+                            >
+                              <Copy className="h-4 w-4" />
+                            </button>
+                          )}
                           {subscription.status !== "CANCELLED" && (
                             <button type="button" onClick={() => handlePauseResume(subscription)} aria-label={subscription.status === "PAUSED" ? `Resume ${subscription.customerName}'s subscription` : `Pause ${subscription.customerName}'s subscription`} title={subscription.status === "PAUSED" ? "Resume billing" : "Pause billing"} className="rounded-md p-2 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900">
                               {subscription.status === "PAUSED" ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}

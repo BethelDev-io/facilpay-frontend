@@ -57,6 +57,7 @@ export function hasPermission(role: Role | null | undefined, permission: Permiss
 
 /** Route prefixes that require a permission. Longest match wins. */
 export const ROUTE_PERMISSIONS: Record<string, Permission> = {
+  "/pos": "payment-links:create",
   "/escrow": "escrow:manage",
   "/payouts": "escrow:manage",
   "/refunds": "payments:view",

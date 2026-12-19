@@ -350,8 +350,6 @@ export async function findStrictReceiveQuote(params: {
 
   const destAmountNum = parseFloat(destinationAmount) || 10;
   const quoteLifetimeMs = 30_000; // 30 seconds
-  const expiresAt = Date.now() + quoteLifetimeMs;
-
   try {
     const destIssuer =
       destinationAsset === 'USDC'
@@ -386,7 +384,7 @@ export async function findStrictReceiveQuote(params: {
           rate: roundTo(rate, 4),
           slippagePercent,
           path,
-          expiresAt,
+          expiresAt: Date.now() + quoteLifetimeMs,
         };
       }
     }
@@ -414,7 +412,7 @@ export async function findStrictReceiveQuote(params: {
     rate: estimatedRate,
     slippagePercent,
     path: sourceAsset === 'XLM' && destinationAsset === 'USDC' ? [] : ['XLM'],
-    expiresAt,
+    expiresAt: Date.now() + quoteLifetimeMs,
   };
 }
 

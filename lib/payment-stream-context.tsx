@@ -130,9 +130,11 @@ export function PaymentStreamProvider({
         asset_type: parsed.asset_type || 'credit_alphanum4',
         asset_code: assetCode,
         asset_issuer: parsed.asset_issuer,
+        memo: parsed.memo ?? parsed.transaction?.memo,
+        memo_type: parsed.memo_type ?? parsed.transaction?.memo_type,
         from: parsed.from || parsed.source_account || 'GACCOUNT...',
         to: parsed.to || parsed.account || accountId,
-        amount: toDecimalString(parsed.amount || '0', 2),
+        amount: toDecimalString(parsed.amount || '0', 7),
         isNew: true,
       };
 
@@ -258,7 +260,9 @@ export function PaymentStreamProvider({
         asset_issuer:
           custom?.asset_code === 'XLM'
             ? undefined
-            : 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+            : custom?.asset_issuer ?? 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+        memo: custom?.memo,
+        memo_type: custom?.memo_type,
         from: custom?.from || randomSender,
         to: accountId,
         amount: custom?.amount || toDecimalString(Math.floor(Math.random() * 95) + 5, 2),

@@ -11,6 +11,14 @@ export interface QRCodeOptions {
   margin?: number;
 }
 
+/** Creates a compact unique text memo for an individual QR-based POS sale. */
+export function createUniqueQrMemo(now = Date.now(), random = Math.random()): string {
+  const timestamp = Math.max(0, Math.floor(now)).toString(36).toUpperCase();
+  const randomValue = Math.max(0, Math.min(random, 1 - Number.EPSILON));
+  const suffix = Math.floor(randomValue * 36 ** 6).toString(36).padStart(6, '0').toUpperCase();
+  return `POS-${timestamp}-${suffix}`;
+}
+
 // Reed-Solomon Galois Field 256 tables
 const GF256_EXP = new Uint8Array(512);
 const GF256_LOG = new Uint8Array(256);
