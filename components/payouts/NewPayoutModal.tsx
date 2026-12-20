@@ -24,7 +24,8 @@ import {
 } from '@/lib/sep24/anchors';
 import { useFormat } from '@/lib/i18n/use-format';
 import { useStepUp } from '@/components/security/use-step-up';
-import { findMatchingDestination, isAddressInCooldown, formatCooldownRemaining, usePayoutSettings } from '@/lib/payout-settings';
+import { useFeeStats } from '@/lib/stellar/useFeeStats';
+import FeeStatsPanel from '@/components/stellar/FeeStatsPanel';
 
 interface NewPayoutModalProps {
   isOpen: boolean;
