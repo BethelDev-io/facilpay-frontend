@@ -214,4 +214,7 @@ export interface PaymentRecord {
   taxAmount?: number;
   /** `amount` − `taxAmount` */
   subtotal?: number;
+  /** Invoice identifier and optional calendar due date. */
+  invoiceNumber?: string;
+  dueDate?: string;
 }

@@ -6,11 +6,15 @@ import AccountOverviewWidget from '@/components/balances/AccountOverviewWidget';
 import BalancesTable from '@/components/balances/BalancesTable';
 import TrustlinesCard from '@/components/balances/TrustlinesCard';
 import AccountActivityTable from '@/components/balances/AccountActivityTable';
+import BalanceHistoryChart from '@/components/balances/BalanceHistoryChart';
 import AddTrustlineModal from '@/components/balances/AddTrustlineModal';
 import {
   FormattedBalance,
+  HorizonBalanceEffect,
   HorizonOperation,
   calculateXlmReserve,
+  fetchAccountEffects,
+  fetchAccountOperations,
   fetchHorizonAccount,
   fundWithFriendbot,
   parseHorizonBalances,
@@ -38,6 +42,8 @@ export default function BalancesPage() {
   const [selectedAccount, setSelectedAccount] = useState<string>(DEMO_MERCHANT_ACCOUNT);
   const [isUnfunded, setIsUnfunded] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [balanceEffects, setBalanceEffects] = useState<HorizonBalanceEffect[]>([]);
+  const [balanceHistoryError, setBalanceHistoryError] = useState<string | null>(null);
   const [isFunding, setIsFunding] = useState<boolean>(false);
   const [fundingMessage, setFundingMessage] = useState<{ text: string; isSuccess: boolean } | null>(null);
   const [isAddTrustlineOpen, setIsAddTrustlineOpen] = useState<boolean>(false);
@@ -140,9 +146,36 @@ export default function BalancesPage() {
     setNetworkMode(getStoredNetworkMode());
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    if (isUnfunded) {
+      return () => { active = false; };
+    }
+
+    void Promise.all([
+      fetchHorizonAccount(selectedAccount),
+      fetchAccountOperations(selectedAccount),
+    ]).then(([accountResult, accountOperations]) => {
+      if (!active) return;
+      if (accountResult.account) setBalances(parseHorizonBalances(accountResult.account));
+      if (accountOperations.length > 0) setOperations(accountOperations);
+    });
+    void fetchAccountEffects(selectedAccount).then((effects) => {
+      if (!active) return;
+      setBalanceEffects(effects);
+      setBalanceHistoryError(null);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setBalanceHistoryError(error instanceof Error ? error.message : 'Could not load account effects from Horizon.');
+    });
+    return () => { active = false; };
+  }, [selectedAccount, isUnfunded]);
+
   // Load / Toggle account
   const handleToggleAccount = (accountId: string) => {
     setSelectedAccount(accountId);
+    setBalanceEffects([]);
+    setBalanceHistoryError(null);
     setFundingMessage(null);
 
     if (accountId === DEMO_UNFUNDED_ACCOUNT) {
@@ -505,6 +538,8 @@ export default function BalancesPage() {
 
         {/* 2. Balances Table & Native XLM Reserve Breakdown */}
         {!isUnfunded && <BalancesTable balances={balances} />}
+
+        {!isUnfunded && <BalanceHistoryChart balances={balances} effects={balanceEffects} error={balanceHistoryError} />}
 
         {/* 2b. Low Balance & Large Payment Threshold Alerts (issue #132) */}
         {!isUnfunded && (

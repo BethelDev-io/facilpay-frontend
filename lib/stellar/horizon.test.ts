@@ -1,7 +1,41 @@
-import { describe, expect, it } from 'vitest';
-import { calculateXlmReserve, HorizonAccountResponse, parseHorizonBalances } from './horizon';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { calculateXlmReserve, fetchAccountEffects, HorizonAccountResponse, parseHorizonBalances } from './horizon';
 
 describe('Horizon', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('maps credits, debits, account creation and trades into signed asset effects', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        _embedded: {
+          records: [
+            { id: 'created', type: 'account_created', created_at: '2026-12-01T00:00:00Z', starting_balance: '10' },
+            { id: 'trade', type: 'trade', created_at: '2026-12-02T00:00:00Z', sold_amount: '2', sold_asset_type: 'native', bought_amount: '1', bought_asset_type: 'credit_alphanum4', bought_asset_code: 'USDC', bought_asset_issuer: 'GISSUER' },
+            { id: 'credit', type: 'trustline_credited', created_at: '2026-12-03T00:00:00Z', amount: '5', asset_code: 'USDC', asset_issuer: 'GISSUER' },
+          ],
+        },
+      }),
+    }));
+
+    const effects = await fetchAccountEffects('GACCOUNT');
+    expect(effects.map(({ assetCode, amount, direction }) => [assetCode, amount, direction])).toEqual([
+      ['XLM', 10, 'credit'],
+      ['XLM', 2, 'debit'],
+      ['USDC', 1, 'credit'],
+      ['USDC', 5, 'credit'],
+    ]);
+  });
+
+  it('surfaces Horizon effect request failures', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      statusText: 'Unavailable',
+    }));
+    await expect(fetchAccountEffects('GACCOUNT')).rejects.toThrow('503 Unavailable');
+  });
+
   describe('calculateXlmReserve', () => {
     it('calculates reserve correctly for basic account', () => {
       // 2 base reserves (2 * 0.5 = 1.0 XLM)

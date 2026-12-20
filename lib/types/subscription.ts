@@ -42,6 +42,7 @@ export interface Subscription {
   interval: BillingInterval;
   status: SubscriptionStatus;
   startedAt: string;
+  cancelledAt?: string;
   nextBillingAt: string | null;
   lastPaymentStatus: "PAID" | "FAILED" | "PENDING" | null;
 }

@@ -94,6 +94,16 @@ export interface HorizonOperation {
   };
 }
 
+export interface HorizonBalanceEffect {
+  id: string;
+  type: string;
+  createdAt: string;
+  assetCode: string;
+  assetIssuer?: string;
+  amount: number;
+  direction: 'credit' | 'debit';
+}
+
 /**
  * Curated asset offered in the trustline and path-payment pickers.
  */
@@ -312,6 +322,70 @@ export async function fetchAccountOperations(
   } catch {
     return [];
   }
+}
+
+/** Loads balance-changing effects for reconstructing historical account balances. */
+export async function fetchAccountEffects(
+  accountId: string,
+  horizonUrl = HORIZON_TESTNET_URL
+): Promise<HorizonBalanceEffect[]> {
+  const res = await fetch(
+    `${horizonUrl}/accounts/${accountId}/effects?order=desc&limit=200`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) throw new Error(`Horizon effects request failed: ${res.status} ${res.statusText}`);
+
+  const data = await res.json();
+  const records = data._embedded?.records ?? [];
+  return records.flatMap((effect: Record<string, unknown>) => {
+    if (typeof effect.created_at !== 'string') return [];
+    const effectId = String(effect.id);
+    const type = String(effect.type);
+    const assetCode = (assetType: unknown, code: unknown) =>
+      assetType === 'native' || typeof code !== 'string' ? 'XLM' : code;
+
+    if (type === 'trade') {
+      return [
+        {
+          id: `${effectId}:sold`,
+          type,
+          createdAt: effect.created_at,
+          assetCode: assetCode(effect.sold_asset_type, effect.sold_asset_code),
+          assetIssuer: typeof effect.sold_asset_issuer === 'string' ? effect.sold_asset_issuer : undefined,
+          amount: Number(effect.sold_amount),
+          direction: 'debit' as const,
+        },
+        {
+          id: `${effectId}:bought`,
+          type,
+          createdAt: effect.created_at,
+          assetCode: assetCode(effect.bought_asset_type, effect.bought_asset_code),
+          assetIssuer: typeof effect.bought_asset_issuer === 'string' ? effect.bought_asset_issuer : undefined,
+          amount: Number(effect.bought_amount),
+          direction: 'credit' as const,
+        },
+      ].filter((movement) => Number.isFinite(movement.amount));
+    }
+
+    const isAccountCreated = type === 'account_created';
+    const direction = isAccountCreated || type === 'account_credited' || type === 'trustline_credited'
+      ? 'credit'
+      : type === 'account_debited' || type === 'trustline_debited'
+      ? 'debit'
+      : null;
+    const amount = Number(isAccountCreated ? effect.starting_balance : effect.amount);
+    if (!direction || !Number.isFinite(amount)) return [];
+
+    return [{
+      id: effectId,
+      type,
+      createdAt: effect.created_at,
+      assetCode: isAccountCreated ? 'XLM' : assetCode(effect.asset_type, effect.asset_code),
+      assetIssuer: typeof effect.asset_issuer === 'string' ? effect.asset_issuer : undefined,
+      amount,
+      direction,
+    }];
+  });
 }
 
 /**

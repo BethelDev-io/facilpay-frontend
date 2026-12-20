@@ -1,4 +1,13 @@
 import type { BillingInterval, RecurringPlan, Subscription, SubscriptionPayment } from "@/lib/types";
+import { getFiatEstimate } from "@/lib/stellar/prices";
+
+export interface RecurringRevenueMetrics {
+  mrr: number;
+  activeSubscribers: number;
+  newSubscribers: number;
+  churnedSubscribers: number;
+  churnRate: number;
+}
 
 export const SUBSCRIPTIONS_STORAGE_KEY = "facilpay_subscriptions";
 
@@ -164,6 +173,75 @@ export function billingIntervalLabel(interval: BillingInterval): string {
   return labels[interval];
 }
 
+export function monthlyRecurringAmount(subscription: Pick<Subscription, "amount" | "asset" | "interval">): number {
+  const monthlyAmount = subscription.interval === "weekly"
+    ? subscription.amount * 52 / 12
+    : subscription.interval === "monthly"
+    ? subscription.amount
+    : subscription.interval === "quarterly"
+    ? subscription.amount / 3
+    : subscription.amount / 12;
+  return getFiatEstimate(subscription.asset, monthlyAmount).totalFiat ?? 0;
+}
+
+function isActiveAt(subscription: Subscription, timestamp: number): boolean {
+  const startedAt = Date.parse(subscription.startedAt);
+  if (!Number.isFinite(startedAt) || startedAt > timestamp) return false;
+  const cancelledAt = subscription.cancelledAt ? Date.parse(subscription.cancelledAt) : NaN;
+  if (subscription.status === "CANCELLED") {
+    return Number.isFinite(cancelledAt) && timestamp < cancelledAt;
+  }
+  return subscription.status === "ACTIVE" && (!Number.isFinite(cancelledAt) || timestamp < cancelledAt);
+}
+
+export function getRecurringRevenueMetrics(
+  subscriptions: Subscription[],
+  periodStart: Date,
+  periodEnd: Date
+): RecurringRevenueMetrics {
+  const start = periodStart.getTime();
+  const end = periodEnd.getTime();
+  const active = subscriptions.filter((subscription) => isActiveAt(subscription, end));
+  const newSubscribers = subscriptions.filter((subscription) => {
+    const startedAt = Date.parse(subscription.startedAt);
+    return Number.isFinite(startedAt) && startedAt >= start && startedAt <= end;
+  }).length;
+  const churnedSubscribers = subscriptions.filter((subscription) => {
+    const cancelledAt = Date.parse(subscription.cancelledAt ?? "");
+    return Number.isFinite(cancelledAt) && cancelledAt >= start && cancelledAt <= end;
+  }).length;
+  const activeAtStart = subscriptions.filter((subscription) => isActiveAt(subscription, start)).length;
+
+  return {
+    mrr: active.reduce((total, subscription) => total + monthlyRecurringAmount(subscription), 0),
+    activeSubscribers: active.length,
+    newSubscribers,
+    churnedSubscribers,
+    churnRate: activeAtStart > 0 ? churnedSubscribers / activeAtStart : 0,
+  };
+}
+
+export function buildMrrHistory(
+  subscriptions: Subscription[],
+  start: Date,
+  end: Date,
+  pointCount: number
+): Array<{ date: string; label: string; mrr: number }> {
+  const duration = end.getTime() - start.getTime();
+  return Array.from({ length: pointCount }, (_, index) => {
+    const timestamp = start.getTime() + duration * index / Math.max(1, pointCount - 1);
+    const date = new Date(timestamp);
+    const mrr = subscriptions
+      .filter((subscription) => isActiveAt(subscription, timestamp))
+      .reduce((total, subscription) => total + monthlyRecurringAmount(subscription), 0);
+    return {
+      date: date.toISOString().slice(0, 10),
+      label: date.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }),
+      mrr,
+    };
+  });
+}
+
 export function createSubscriptionPortalToken(subscriptionId: string): string {
   return `${subscriptionId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase()}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -186,6 +264,7 @@ export function cancelSubscriptionAtPeriodEnd(subscriptionId: string): Subscript
     ...subscription,
     cancelAtPeriodEnd: true,
     status: "CANCELLED",
+    cancelledAt: subscription.cancelledAt ?? new Date().toISOString(),
   };
   saveStoredSubscriptions(subscriptions.map((item) => item.id === subscriptionId ? updated : item));
   return updated;

@@ -314,6 +314,21 @@ export function generateReceiptPdf(
     `(${escapePdfText(payment.memo || 'None')}) Tj`,
     'ET',
 
+    ...(payment.dueDate
+      ? [
+          'BT',
+          '/F2 9 Tf',
+          '0.3 0.35 0.45 rg',
+          `50 ${pageHeight - 525} Td`,
+          '(Invoice Due Date:) Tj',
+          `140 0 Td`,
+          '/F1 9 Tf',
+          '0.1 0.1 0.1 rg',
+          `(${escapePdfText(payment.dueDate.slice(0, 10))}) Tj`,
+          'ET',
+        ]
+      : []),
+
     // 8. Blockchain Verification Box (Transaction Hash & Stellar Expert Link)
     '0.95 0.97 1.0 rg', // Soft blue tinted card
     `50 ${pageHeight - 625} ${pageWidth - 100} 100 re f`,
