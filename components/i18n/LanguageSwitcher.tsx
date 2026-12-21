@@ -15,6 +15,8 @@ interface LanguageSwitcherProps {
   /** Set false when the caller renders its own <label htmlFor={id}> */
   withLabel?: boolean;
   className?: string;
+  /** Optional callback fired after the locale is persisted (e.g. checkout pages) */
+  onLocaleChange?: (locale: string) => void;
 }
 
 /**
@@ -27,6 +29,7 @@ export function LanguageSwitcher({
   id = "language-switcher",
   withLabel = true,
   className,
+  onLocaleChange,
 }: LanguageSwitcherProps) {
   const locale = useLocale();
   const t = useTranslations("common");
@@ -40,6 +43,7 @@ export function LanguageSwitcher({
     if (!isLocale(next) || next === locale) return;
 
     persistLocale(next);
+    onLocaleChange?.(next);
     const segments = pathname.split("/");
     startTransition(() => {
       if (isLocale(segments[1])) {
