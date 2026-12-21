@@ -1,108 +1,117 @@
-/** Single source of truth for team roles and the permission matrix. */
-export const ROLES = ["owner", "admin", "developer", "support", "viewer"] as const;
-/**
- * A team member's role. Derived from {@link ROLES}.
- */
-export type Role = (typeof ROLES)[number];
+"use client";
 
-/**
- * Permission keys mapped to the label shown in the team settings UI.
- */
-export const PERMISSIONS = {
-  "payments:view": "View payments & analytics",
-  "payment-links:create": "Create payment links",
-  "refunds:create": "Issue refunds",
-  "refunds:approve": "Approve large refunds",
-  "escrow:manage": "Manage escrow & payouts",
-  "developers:manage": "Manage webhooks & API keys",
-  "team:manage": "Manage team & settings",
-} as const;
-/**
- * Key of {@link PERMISSIONS}.
- */
-export type Permission = keyof typeof PERMISSIONS;
+import { useSyncExternalStore } from "react";
 
-/**
- * Permissions granted to each role. Owner and admin receive every permission.
- */
-export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
-  owner: Object.keys(PERMISSIONS) as Permission[],
-  admin: Object.keys(PERMISSIONS) as Permission[],
-  developer: ["payments:view", "payment-links:create", "developers:manage"],
-  support: ["payments:view", "payment-links:create", "refunds:create"],
-  viewer: ["payments:view"],
-};
+export const ROLES = ["owner", "admin", "editor", "viewer"] as const;
+export type BuiltInRole = (typeof ROLES)[number];
 
-/**
- * Display names for each role.
- */
-export const ROLE_LABELS: Record<Role, string> = {
+export const ROLE_LABELS: Record<string, string> = {
   owner: "Owner",
   admin: "Admin",
-  developer: "Developer",
-  support: "Support",
+  editor: "Editor",
   viewer: "Viewer",
 };
 
-/**
- * Returns whether a role grants a permission.
- *
- * @param role - Current user's role, or `null`/`undefined` when unknown. Unknown roles grant nothing.
- * @param permission - Permission to check.
- * @returns `true` when the role includes the permission.
- */
-export function hasPermission(role: Role | null | undefined, permission: Permission): boolean {
-  return !!role && ROLE_PERMISSIONS[role].includes(permission);
-}
+export const PERMISSIONS = [
+  "team:manage",
+  "billing:manage",
+  "content:edit",
+  "content:publish",
+  "analytics:view",
+] as const;
+export type Permission = (typeof PERMISSIONS)[number];
 
-/** Route prefixes that require a permission. Longest match wins. */
-export const ROUTE_PERMISSIONS: Record<string, Permission> = {
-  "/pos": "payment-links:create",
-  "/escrow": "escrow:manage",
-  "/payouts": "escrow:manage",
-  "/refunds": "payments:view",
-  "/webhooks": "developers:manage",
-  "/developers": "developers:manage",
-  "/settings/api-keys": "developers:manage",
-  "/settings/webhooks": "developers:manage",
-  "/settings/risk": "team:manage",
-  "/settings/danger-zone": "team:manage",
-  "/settings": "team:manage",
-  "/settings/notifications": "payments:view",
+export const PERMISSION_GROUPS: { label: string; permissions: Permission[] }[] = [
+  { label: "Team", permissions: ["team:manage"] },
+  { label: "Billing", permissions: ["billing:manage"] },
+  { label: "Content", permissions: ["content:edit", "content:publish"] },
+  { label: "Analytics", permissions: ["analytics:view"] },
+];
+
+export const PERMISSION_LABELS: Record<Permission, string> = {
+  "team:manage": "Manage team members",
+  "billing:manage": "Manage billing",
+  "content:edit": "Edit content",
+  "content:publish": "Publish content",
+  "analytics:view": "View analytics",
 };
 
-/**
- * Returns the permission needed to open a dashboard path, or `null` when the path is open to every role.
- *
- * The longest matching prefix in {@link ROUTE_PERMISSIONS} wins, so `/settings/api-keys` is governed by its own
- * entry rather than the broader `/settings` entry. A prefix matches itself and its sub-paths only, so `/payoutsX` does not match `/payouts`.
- *
- * @param pathname - Path to check, for example `/settings/api-keys`.
- * @returns The required permission, or `null` for unrestricted paths.
- *
- * @example
- * ```ts
- * requiredPermissionForPath("/settings/api-keys"); // "developers:manage"
- * requiredPermissionForPath("/dashboard"); // null
- * ```
- */
-export function requiredPermissionForPath(pathname: string): Permission | null {
-  const match = Object.keys(ROUTE_PERMISSIONS)
-    .filter((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
-    .sort((a, b) => b.length - a.length)[0];
-  return match ? ROUTE_PERMISSIONS[match] : null;
+const BUILT_IN_PERMISSIONS: Record<BuiltInRole, Permission[]> = {
+  owner: [...PERMISSIONS],
+  admin: ["team:manage", "content:edit", "content:publish", "analytics:view"],
+  editor: ["content:edit", "content:publish", "analytics:view"],
+  viewer: ["analytics:view"],
+};
+
+export type CustomRole = {
+  id: string;
+  name: string;
+  permissions: Permission[];
+};
+
+export type Role = BuiltInRole | string;
+
+export function isBuiltInRole(role: string): role is BuiltInRole {
+  return (ROLES as readonly string[]).includes(role);
 }
 
-/**
- * Returns whether a role may open a dashboard path.
- *
- * Paths without a required permission are open to every role, including a missing role.
- *
- * @param role - Current user's role, or `null`/`undefined`.
- * @param pathname - Path to check.
- * @returns `true` when the path is unrestricted or the role has the required permission.
- */
-export function canAccessPath(role: Role | null | undefined, pathname: string): boolean {
-  const permission = requiredPermissionForPath(pathname);
-  return permission ? hasPermission(role, permission) : true;
+let customRoles: CustomRole[] = [];
+const listeners = new Set<() => void>();
+
+function emit() {
+  listeners.forEach((l) => l());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getSnapshot() {
+  return customRoles;
+}
+
+function getServerSnapshot() {
+  return customRoles;
+}
+
+export function useCustomRoles(): CustomRole[] {
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+}
+
+export const roleActions = {
+  create(name: string, permissions: Permission[]): CustomRole {
+    const role: CustomRole = {
+      id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: name.trim(),
+      permissions: [...permissions],
+    };
+    customRoles = [...customRoles, role];
+    emit();
+    return role;
+  },
+  update(id: string, name: string, permissions: Permission[]) {
+    customRoles = customRoles.map((r) =>
+      r.id === id ? { ...r, name: name.trim(), permissions: [...permissions] } : r,
+    );
+    emit();
+  },
+  remove(id: string) {
+    customRoles = customRoles.filter((r) => r.id !== id);
+    emit();
+  },
+};
+
+export function getRoleLabel(role: string, custom: CustomRole[] = customRoles): string {
+  if (isBuiltInRole(role)) return ROLE_LABELS[role];
+  return custom.find((r) => r.id === role)?.name ?? role;
+}
+
+export function getRolePermissions(role: string, custom: CustomRole[] = customRoles): Permission[] {
+  if (isBuiltInRole(role)) return BUILT_IN_PERMISSIONS[role];
+  return custom.find((r) => r.id === role)?.permissions ?? [];
+}
+
+export function roleHasPermission(role: string, permission: Permission, custom: CustomRole[] = customRoles): boolean {
+  return getRolePermissions(role, custom).includes(permission);
 }

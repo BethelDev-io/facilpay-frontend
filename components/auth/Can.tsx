@@ -1,33 +1,43 @@
 "use client";
 
-import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
-import { Tooltip } from "@/components/ui/tooltip";
-import { hasPermission, PERMISSIONS, type Permission } from "@/lib/permissions";
-import { useCurrentMember } from "@/lib/team";
+import type { ReactNode } from "react";
+import { roleHasPermission, useCustomRoles, type Permission } from "@/lib/permissions";
+import { useTeam } from "@/lib/team";
 
 export function usePermission(permission: Permission): boolean {
-  const member = useCurrentMember();
-  return hasPermission(member?.status === "active" ? member.role : null, permission);
+  const { members, currentUserId } = useTeam();
+  const customRoles = useCustomRoles();
+  const me = members.find((m) => m.id === currentUserId);
+  if (!me) return false;
+  return roleHasPermission(me.role, permission, customRoles);
 }
 
-interface CanProps {
+export function Can({
+  permission,
+  mode = "hide",
+  children,
+}: {
   permission: Permission;
-  children: ReactNode;
-  /** "hide" (default) removes the element; "disable" renders it disabled with a tooltip. */
   mode?: "hide" | "disable";
-  fallback?: ReactNode;
-}
-
-export function Can({ permission, children, mode = "hide", fallback = null }: CanProps) {
+  children: ReactNode;
+}) {
   const allowed = usePermission(permission);
   if (allowed) return <>{children}</>;
-  if (mode === "hide" || !isValidElement(children)) return <>{fallback}</>;
-  const child = children as ReactElement<{ disabled?: boolean; "aria-disabled"?: boolean }>;
-  return (
-    <Tooltip content={`Your role doesn't allow: ${PERMISSIONS[permission]}`}>
-      <span tabIndex={0} className="inline-flex">
-        {cloneElement(child, { disabled: true, "aria-disabled": true })}
-      </span>
-    </Tooltip>
-  );
+  if (mode === "disable") {
+    return <span className="pointer-events-none opacity-40" aria-disabled="true">{children}</span>;
+  }
+  return null;
+}
+
+export function RouteGuard({
+  permission,
+  children,
+  fallback = null,
+}: {
+  permission: Permission;
+  children: ReactNode;
+  fallback?: ReactNode;
+}) {
+  const allowed = usePermission(permission);
+  return <>{allowed ? children : fallback}</>;
 }
