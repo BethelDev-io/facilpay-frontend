@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import AlertIntegrations from "@/components/settings/AlertIntegrations";
+import ReportSchedules from "@/components/settings/ReportSchedules";
 import { NOTIFICATION_TYPES, channelPrefs, prefsStore, useNotificationPrefs, type NotificationType } from "@/lib/notifications";
 
 export default function NotificationSettingsPage() {
@@ -50,6 +51,7 @@ export default function NotificationSettingsPage() {
         {status && <span role="status" className="text-sm text-emerald-600">{status}</span>}
       </div>
     </form>
+    <ReportSchedules />
     <AlertIntegrations />
     </>
   );

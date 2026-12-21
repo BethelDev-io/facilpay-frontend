@@ -1,13 +1,29 @@
 "use client";
 
-import { useState, useMemo, useCallback, useTransition } from "react";
+import {
+  useState,
+  useMemo,
+  useCallback,
+  useTransition,
+  useRef,
+  useEffect,
+  type KeyboardEvent,
+} from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { Download, Loader2 } from "lucide-react";
 
 import { getPaymentsSync } from "@/app/lib/api/payments";
 import { PaymentStatusBadge } from "@/components/payments/PaymentStatusBadge";
+import { ColumnsMenu, type ColumnOption } from "@/components/ui/columns-menu";
 import { SimpleSelect as Select } from "@/components/ui/select";
 import { DateRangeInput } from "@/components/ui/date-range-input";
+import { generateCsv, triggerCsvDownload } from "@/lib/csvExport";
+import { useColumnLayout } from "@/lib/local-store";
+import { useCurrentMember } from "@/lib/team";
 import type {
+  ExportColumn,
   Payment,
   PaymentStatus,
   PaymentNetwork,
@@ -34,7 +50,89 @@ const INITIAL_FILTERS: FilterState = {
   dateTo: "",
 };
 
-const PAGE_SIZE_OPTIONS = [5, 10, 20, 50];
+type PaymentListColumnId =
+  | "reference"
+  | "status"
+  | "parties"
+  | "network"
+  | "createdAt"
+  | "amount";
+
+const PAYMENT_LIST_COLUMNS: readonly ColumnOption[] = [
+  { id: "reference", label: "Reference" },
+  { id: "status", label: "Status" },
+  { id: "parties", label: "Parties" },
+  { id: "network", label: "Network" },
+  { id: "createdAt", label: "Date" },
+  { id: "amount", label: "Amount" },
+];
+
+const DEFAULT_COLUMN_ORDER: readonly PaymentListColumnId[] = [
+  "reference",
+  "status",
+  "parties",
+  "network",
+  "createdAt",
+  "amount",
+];
+
+const LOAD_BATCH_SIZE = 50;
+const MOCK_TOTAL_ROWS = 10_000;
+const ROW_HEIGHT = 60;
+
+// ─── Mock large dataset generator ─────────────────────────────────────────────
+
+function generateMockPayments(count = MOCK_TOTAL_ROWS): Payment[] {
+  const statuses: PaymentStatus[] = [
+    "completed",
+    "completed",
+    "pending",
+    "processing",
+    "failed",
+    "refunded",
+    "cancelled",
+  ];
+  const networks: PaymentNetwork[] = ["stellar", "ethereum", "solana", "bitcoin"];
+  const currencies = ["USDC", "XLM", "EURC"];
+  const baseTime = new Date("2026-09-01T08:00:00.000Z").getTime();
+
+  const items: Payment[] = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const status = statuses[i % statuses.length];
+    const network = networks[i % networks.length];
+    const currency = currencies[i % currencies.length];
+    const amount = Math.round((15 + ((i * 37.91) % 4800)) * 100) / 100;
+    const createdAt = new Date(baseTime - i * 300_000).toISOString();
+
+    items[i] = {
+      id: `pay_mock_${String(i + 1).padStart(6, "0")}`,
+      reference: `FP-2026-${String(i + 1).padStart(6, "0")}`,
+      status,
+      method: "crypto",
+      network,
+      amount,
+      currency,
+      amountUsd: amount,
+      sender: {
+        name: `Sender ${i + 1}`,
+        accountId: `acc_s_${i}`,
+        walletAddress: `GD${String(i).padStart(6, "0")}SENDER`,
+      },
+      recipient: {
+        name: "FacilPay Merchant",
+        accountId: "acc_m_01",
+        walletAddress: "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGKEVEFQ3NJ6SZ2WI2ZPFC",
+      },
+      description: `Automated mock transaction #${i + 1}`,
+      createdAt,
+      updatedAt: createdAt,
+      canRefund: status === "completed",
+      canCancel: status === "pending",
+      canRetry: status === "failed",
+    } as Payment;
+  }
+  return items;
+}
 
 // ─── Icons ────────────────────────────────────────────────────────────────────
 
@@ -69,22 +167,6 @@ function SortIcon({ active, order }: { field: string; active: boolean; order: Pa
   ) : (
     <svg className="h-3.5 w-3.5 text-[#55C2FF]" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
       <path fillRule="evenodd" d="M10 3a.75.75 0 01.55.24l3.25 3.5a.75.75 0 11-1.1 1.02L10 4.852 7.3 7.76a.75.75 0 01-1.1-1.02l3.25-3.5A.75.75 0 0110 3z" clipRule="evenodd" />
-    </svg>
-  );
-}
-
-function ChevronLeftIcon() {
-  return (
-    <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-      <path fillRule="evenodd" d="M11.78 5.22a.75.75 0 010 1.06L8.06 10l3.72 3.72a.75.75 0 11-1.06 1.06l-4.25-4.25a.75.75 0 010-1.06l4.25-4.25a.75.75 0 011.06 0z" clipRule="evenodd" />
-    </svg>
-  );
-}
-
-function ChevronRightIcon() {
-  return (
-    <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-      <path fillRule="evenodd" d="M8.22 5.22a.75.75 0 011.06 0l4.25 4.25a.75.75 0 010 1.06l-4.25 4.25a.75.75 0 01-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 010-1.06z" clipRule="evenodd" />
     </svg>
   );
 }
@@ -147,7 +229,7 @@ function SortHeader({ field, label, currentField, currentOrder, onSort, classNam
     <button
       type="button"
       onClick={() => onSort(field)}
-      className={`inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide transition-colors ${
+      className={`inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF] rounded ${
         isActive ? "text-[#0077B6]" : "text-zinc-500 hover:text-zinc-800"
       } ${className}`}
       aria-label={`Sort by ${label}${isActive ? (currentOrder === "asc" ? ", ascending" : ", descending") : ""}`}
@@ -160,12 +242,7 @@ function SortHeader({ field, label, currentField, currentOrder, onSort, classNam
 
 // ─── Active filter pills ──────────────────────────────────────────────────────
 
-interface FilterPillProps {
-  label: string;
-  onRemove: () => void;
-}
-
-function FilterPill({ label, onRemove }: FilterPillProps) {
+function FilterPill({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-[#55C2FF]/10 border border-[#55C2FF]/30 text-[#0077B6] text-xs font-medium px-2.5 py-0.5">
       {label}
@@ -173,7 +250,7 @@ function FilterPill({ label, onRemove }: FilterPillProps) {
         type="button"
         onClick={onRemove}
         aria-label={`Remove filter: ${label}`}
-        className="text-[#55C2FF] hover:text-[#0077B6] transition-colors cursor-pointer"
+        className="text-[#55C2FF] hover:text-[#0077B6] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF] rounded-full"
       >
         <XIcon />
       </button>
@@ -181,73 +258,11 @@ function FilterPill({ label, onRemove }: FilterPillProps) {
   );
 }
 
-// ─── Table row ────────────────────────────────────────────────────────────────
-
-function PaymentRow({ payment }: { payment: Payment }) {
-  const f = useFormat();
-  const date = f.date(payment.createdAt);
-  const fmtAmount = f.amount(payment.amount, payment.currency, { withCode: false });
-
-  return (
-    <Link
-      href={`/payments/${payment.id}`}
-      className="group flex items-center gap-3 px-5 py-3.5 hover:bg-[#F5F7FA] transition-colors border-b border-zinc-100 last:border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#55C2FF]"
-    >
-      {/* Reference + description */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm font-semibold text-zinc-900 group-hover:text-[#0077B6] transition-colors">
-            {payment.reference}
-          </span>
-          <PaymentStatusBadge status={payment.status} size="sm" dot />
-        </div>
-        {payment.description && (
-          <p className="text-xs text-zinc-500 truncate mt-0.5 max-w-xs">{payment.description}</p>
-        )}
-      </div>
-
-      {/* Sender → Recipient */}
-      <div className="hidden md:flex items-center gap-1.5 w-52 min-w-0 shrink-0">
-        <span className="text-xs text-zinc-700 font-medium truncate max-w-[86px]">
-          {payment.sender.name}
-        </span>
-        <svg className="h-3 w-3 text-zinc-300 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-          <path fillRule="evenodd" d="M3 10a.75.75 0 01.75-.75h10.638L10.23 5.29a.75.75 0 111.04-1.08l5.5 5.25a.75.75 0 010 1.08l-5.5 5.25a.75.75 0 11-1.04-1.08l4.158-3.96H3.75A.75.75 0 013 10z" clipRule="evenodd" />
-        </svg>
-        <span className="text-xs text-zinc-700 font-medium truncate max-w-[86px]">
-          {payment.recipient.name}
-        </span>
-      </div>
-
-      {/* Network */}
-      <div className="hidden lg:block w-20 shrink-0">
-        <span className="text-xs text-zinc-500 capitalize">{payment.network ?? "—"}</span>
-      </div>
-
-      {/* Date */}
-      <div className="hidden sm:block w-28 shrink-0 text-right">
-        <span className="text-xs text-zinc-500 tabular-nums">{date}</span>
-      </div>
-
-      {/* Amount */}
-      <div className="w-28 shrink-0 text-right">
-        <span className="text-sm font-bold text-zinc-900 tabular-nums">{fmtAmount}</span>
-        <span className="text-xs text-zinc-400 ml-1">{payment.currency}</span>
-      </div>
-
-      {/* Arrow */}
-      <div className="text-zinc-300 group-hover:text-[#55C2FF] transition-colors shrink-0" aria-hidden="true">
-        <ArrowRightIcon />
-      </div>
-    </Link>
-  );
-}
-
 // ─── Empty state ──────────────────────────────────────────────────────────────
 
 function EmptyState({ hasFilters, onReset }: { hasFilters: boolean; onReset: () => void }) {
   return (
-    <div className="flex flex-col items-center justify-center py-20 gap-4 text-center px-6">
+    <div className="flex flex-col items-center justify-center py-16 gap-4 text-center px-6">
       <div className="h-14 w-14 rounded-2xl bg-zinc-100 flex items-center justify-center">
         <svg className="h-7 w-7 text-zinc-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
           <path fillRule="evenodd" d="M2.5 4A1.5 1.5 0 001 5.5V6h18v-.5A1.5 1.5 0 0017.5 4h-15zM19 8.5H1v6A1.5 1.5 0 002.5 16h15a1.5 1.5 0 001.5-1.5v-6zM6 13.25a.75.75 0 01.75-.75h.5a.75.75 0 010 1.5h-.5a.75.75 0 01-.75-.75zm3.25-.75a.75.75 0 000 1.5h.5a.75.75 0 000-1.5h-.5z" clipRule="evenodd" />
@@ -265,110 +280,11 @@ function EmptyState({ hasFilters, onReset }: { hasFilters: boolean; onReset: () 
         <button
           type="button"
           onClick={onReset}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-4 h-9 text-sm font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-4 h-9 text-sm font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF]"
         >
           Clear all filters
         </button>
       )}
-    </div>
-  );
-}
-
-// ─── Pagination ───────────────────────────────────────────────────────────────
-
-interface PaginationProps {
-  page: number;
-  totalPages: number;
-  total: number;
-  pageSize: number;
-  hasPrev: boolean;
-  hasNext: boolean;
-  onPage: (p: number) => void;
-  onPageSize: (s: number) => void;
-}
-
-function Pagination({ page, totalPages, total, pageSize, hasPrev, hasNext, onPage, onPageSize }: PaginationProps) {
-  const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const end   = Math.min(page * pageSize, total);
-
-  // Page window: always show first, last, current ±1, with ellipses
-  function pageNumbers(): (number | "…")[] {
-    if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
-    const pages: (number | "…")[] = [1];
-    if (page > 3) pages.push("…");
-    for (let p = Math.max(2, page - 1); p <= Math.min(totalPages - 1, page + 1); p++) pages.push(p);
-    if (page < totalPages - 2) pages.push("…");
-    pages.push(totalPages);
-    return pages;
-  }
-
-  return (
-    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-5 py-3 border-t border-zinc-100">
-      {/* Result summary + page-size selector */}
-      <div className="flex items-center gap-3">
-        <p className="text-xs text-zinc-500 tabular-nums whitespace-nowrap">
-          {total === 0 ? "No results" : `${start}–${end} of ${total}`}
-        </p>
-        <div className="flex items-center gap-1.5">
-          <label htmlFor="page-size" className="text-xs text-zinc-400 whitespace-nowrap">
-            Rows
-          </label>
-          <select
-            id="page-size"
-            value={pageSize}
-            onChange={(e) => onPageSize(Number(e.target.value))}
-            className="h-7 rounded-lg border border-zinc-200 bg-white pl-2 pr-6 text-xs text-zinc-700 appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#55C2FF]"
-          >
-            {PAGE_SIZE_OPTIONS.map((s) => (
-              <option key={s} value={s}>{s}</option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Page buttons */}
-      <nav aria-label="Pagination" className="flex items-center gap-1">
-        <button
-          type="button"
-          onClick={() => onPage(page - 1)}
-          disabled={!hasPrev}
-          aria-label="Previous page"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-        >
-          <ChevronLeftIcon />
-        </button>
-
-        {pageNumbers().map((p, idx) =>
-          p === "…" ? (
-            <span key={`ellipsis-${idx}`} className="px-1 text-xs text-zinc-400 select-none">…</span>
-          ) : (
-            <button
-              key={p}
-              type="button"
-              onClick={() => onPage(p)}
-              aria-label={`Page ${p}`}
-              aria-current={p === page ? "page" : undefined}
-              className={`inline-flex h-7 min-w-[28px] items-center justify-center rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                p === page
-                  ? "border-[#55C2FF] bg-[#55C2FF]/10 text-[#0077B6]"
-                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-              }`}
-            >
-              {p}
-            </button>
-          )
-        )}
-
-        <button
-          type="button"
-          onClick={() => onPage(page + 1)}
-          disabled={!hasNext}
-          aria-label="Next page"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-        >
-          <ChevronRightIcon />
-        </button>
-      </nav>
     </div>
   );
 }
@@ -392,52 +308,134 @@ export function PaymentsListClient({
   totalVolumeUsd,
 }: PaymentsListClientProps) {
   const f = useFormat();
+  const router = useRouter();
+  const currentMember = useCurrentMember();
+  const userId = currentMember?.id ?? "anonymous";
+
   // ── Filter state ────────────────────────────────────────────────────────────
-  const [filters, setFilters]     = useState<FilterState>(INITIAL_FILTERS);
+  const [filters, setFilters] = useState<FilterState>(INITIAL_FILTERS);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   // ── Sort state ──────────────────────────────────────────────────────────────
   const [sortField, setSortField] = useState<PaymentSortField>("createdAt");
   const [sortOrder, setSortOrder] = useState<PaymentSortOrder>("desc");
 
-  // ── Pagination state ────────────────────────────────────────────────────────
-  const [page, setPage]         = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  // ── Configurable columns (per user) ─────────────────────────────────────────
+  const columnLayout = useColumnLayout(
+    "payments_list_client",
+    userId,
+    DEFAULT_COLUMN_ORDER,
+    DEFAULT_COLUMN_ORDER,
+  );
+  const visibleColumnIds = columnLayout.layout.visible as PaymentListColumnId[];
 
-  // useTransition lets heavy re-renders stay non-blocking
+  // ── Virtualisation, infinite loading & bulk selection ───────────────────────
+  const [simulateLarge, setSimulateLarge] = useState(false);
+  const [loadedCount, setLoadedCount] = useState(LOAD_BATCH_SIZE);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [activeRowIndex, setActiveRowIndex] = useState<number>(-1);
+  const scrollParentRef = useRef<HTMLDivElement>(null);
+  const loadingTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (loadingTimerRef.current) window.clearTimeout(loadingTimerRef.current);
+    };
+  }, []);
+
   const [, startTransition] = useTransition();
 
-  // ── Derived: run filter + sort + paginate synchronously ────────────────────
-  const result = useMemo(
-    () =>
-      getPaymentsSync(
-        {
-          search:   filters.search   || undefined,
-          status:   filters.status   || undefined,
-          network:  filters.network  || undefined,
-          dateFrom: filters.dateFrom || undefined,
-          dateTo:   filters.dateTo   || undefined,
-        },
-        page,
-        pageSize,
-        sortField,
-        sortOrder
-      ),
-    [filters, page, pageSize, sortField, sortOrder]
+  const mockLargeRows = useMemo(
+    () => (simulateLarge ? generateMockPayments(MOCK_TOTAL_ROWS) : []),
+    [simulateLarge],
   );
 
-  const totalPages   = Math.max(1, Math.ceil(result.total / pageSize));
-  const hasFilters   = !!(
+  // Full filtered + sorted result set
+  const allRows = useMemo(() => {
+    if (!simulateLarge) {
+      return getPaymentsSync(
+        {
+          search: filters.search || undefined,
+          status: filters.status || undefined,
+          network: filters.network || undefined,
+          dateFrom: filters.dateFrom || undefined,
+          dateTo: filters.dateTo || undefined,
+        },
+        1,
+        10_000,
+        sortField,
+        sortOrder,
+      ).data;
+    }
+
+    const q = filters.search.trim().toLowerCase();
+    const filtered = mockLargeRows.filter((p) => {
+      if (filters.status && p.status !== filters.status) return false;
+      if (filters.network && p.network !== filters.network) return false;
+      const day = p.createdAt.slice(0, 10);
+      if (filters.dateFrom && day < filters.dateFrom) return false;
+      if (filters.dateTo && day > filters.dateTo) return false;
+      if (q) {
+        const match =
+          p.reference.toLowerCase().includes(q) ||
+          p.sender.name.toLowerCase().includes(q) ||
+          p.recipient.name.toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      return true;
+    });
+
+    const dir = sortOrder === "asc" ? 1 : -1;
+    return filtered.sort((a, b) => {
+      if (sortField === "amount") return (a.amount - b.amount) * dir;
+      if (sortField === "reference") return a.reference.localeCompare(b.reference) * dir;
+      return a.createdAt.localeCompare(b.createdAt) * dir;
+    });
+  }, [simulateLarge, mockLargeRows, filters, sortField, sortOrder]);
+
+  const loadedRows = useMemo(() => allRows.slice(0, loadedCount), [allRows, loadedCount]);
+  const hasMore = loadedCount < allRows.length;
+
+  const loadMore = useCallback(() => {
+    if (!hasMore || isLoadingMore) return;
+    setIsLoadingMore(true);
+    loadingTimerRef.current = window.setTimeout(() => {
+      setLoadedCount((prev) => Math.min(prev + LOAD_BATCH_SIZE, allRows.length));
+      setIsLoadingMore(false);
+    }, 80);
+  }, [hasMore, isLoadingMore, allRows.length]);
+
+  const rowVirtualizer = useVirtualizer({
+    count: loadedRows.length,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+  });
+
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  const totalSize = rowVirtualizer.getTotalSize();
+  const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
+  const paddingBottom =
+    virtualItems.length > 0 ? totalSize - virtualItems[virtualItems.length - 1].end : 0;
+
+  const handleScroll = useCallback(() => {
+    const el = scrollParentRef.current;
+    if (!el || !hasMore || isLoadingMore) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) {
+      loadMore();
+    }
+  }, [hasMore, isLoadingMore, loadMore]);
+
+  const hasFilters = !!(
     filters.search || filters.status || filters.network ||
     filters.dateFrom || filters.dateTo
   );
 
-  // ── Helpers ─────────────────────────────────────────────────────────────────
-
   function patch(delta: Partial<FilterState>) {
     startTransition(() => {
       setFilters((prev) => ({ ...prev, ...delta }));
-      setPage(1); // reset to first page on filter change
+      setLoadedCount(LOAD_BATCH_SIZE);
     });
   }
 
@@ -449,19 +447,95 @@ export function PaymentsListClient({
         setSortField(field);
         setSortOrder("desc");
       }
-      setPage(1);
+      setLoadedCount(LOAD_BATCH_SIZE);
     });
-  }
-
-  function handlePageSize(s: number) {
-    setPageSize(s);
-    setPage(1);
   }
 
   const resetFilters = useCallback(() => {
     setFilters(INITIAL_FILTERS);
-    setPage(1);
+    setLoadedCount(LOAD_BATCH_SIZE);
   }, []);
+
+  // ── Selection helpers (bulk selection across loaded pages) ──────────────────
+  const loadedAllSelected =
+    loadedRows.length > 0 && loadedRows.every((p) => selectedIds.has(p.id));
+
+  const toggleSelectAllLoaded = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (loadedAllSelected) {
+        loadedRows.forEach((p) => next.delete(p.id));
+      } else {
+        loadedRows.forEach((p) => next.add(p.id));
+      }
+      return next;
+    });
+  };
+
+  const toggleRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const focusRow = useCallback((nextIndex: number) => {
+    setActiveRowIndex(nextIndex);
+    rowVirtualizer.scrollToIndex(nextIndex);
+    window.requestAnimationFrame(() => {
+      scrollParentRef.current
+        ?.querySelector<HTMLTableRowElement>(`tr[data-index="${nextIndex}"]`)
+        ?.focus();
+    });
+  }, [rowVirtualizer]);
+
+  const handleRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, index: number, payment: Payment) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const nextIndex = Math.min(index + 1, loadedRows.length - 1);
+      focusRow(nextIndex);
+      if (nextIndex >= loadedRows.length - 10) loadMore();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      const nextIndex = Math.max(index - 1, 0);
+      focusRow(nextIndex);
+    } else if (event.key === " ") {
+      event.preventDefault();
+      toggleRow(payment.id);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      router.push(`/payments/${payment.id}`);
+    }
+  };
+
+  // ── Export current view (respects visible columns and order) ────────────────
+  const handleExportCurrentView = (onlySelected = false) => {
+    const colDefMap: Record<PaymentListColumnId, ExportColumn<Payment>> = {
+      reference: { key: "reference", label: "Reference", selected: true },
+      status: { key: "status", label: "Status", selected: true },
+      parties: {
+        key: "parties",
+        label: "Parties",
+        selected: true,
+        formatter: (_val, item) => `${item.sender.name} -> ${item.recipient.name}`,
+      },
+      network: { key: "network", label: "Network", selected: true },
+      createdAt: { key: "createdAt", label: "Date", selected: true },
+      amount: {
+        key: "amount",
+        label: "Amount",
+        selected: true,
+        formatter: (_val, item) => `${item.amount.toFixed(2)} ${item.currency}`,
+      },
+    };
+
+    const columns = visibleColumnIds.map((id) => colDefMap[id]).filter(Boolean);
+    const rows = onlySelected ? allRows.filter((p) => selectedIds.has(p.id)) : allRows;
+    const csv = generateCsv(rows as unknown as Record<string, unknown>[], columns as unknown as ExportColumn<Record<string, unknown>>[]);
+    triggerCsvDownload(csv, `facilpay-payments-view-${new Date().toISOString().slice(0, 10)}.csv`);
+  };
 
   // ── Active filter pills ─────────────────────────────────────────────────────
   const pills: { key: keyof FilterState; label: string }[] = [];
@@ -470,20 +544,113 @@ export function PaymentsListClient({
   if (filters.dateFrom) pills.push({ key: "dateFrom", label: `From: ${filters.dateFrom}` });
   if (filters.dateTo)   pills.push({ key: "dateTo",   label: `To: ${filters.dateTo}` });
 
-  // ── Formatted helpers ───────────────────────────────────────────────────────
   const fmt2 = (n: number) => f.number(n, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  // ─────────────────────────────────────────────────────────────────────────────
+  const renderHeaderCell = (colId: PaymentListColumnId) => {
+    switch (colId) {
+      case "reference":
+        return (
+          <th key={colId} scope="col" className="px-4 py-2.5 text-left">
+            <SortHeader field="reference" label="Reference" currentField={sortField} currentOrder={sortOrder} onSort={handleSort} />
+          </th>
+        );
+      case "status":
+        return (
+          <th key={colId} scope="col" className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-zinc-500">
+            Status
+          </th>
+        );
+      case "parties":
+        return (
+          <th key={colId} scope="col" className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-zinc-500">
+            Parties
+          </th>
+        );
+      case "network":
+        return (
+          <th key={colId} scope="col" className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-zinc-500">
+            Network
+          </th>
+        );
+      case "createdAt":
+        return (
+          <th key={colId} scope="col" className="px-4 py-2.5 text-right">
+            <SortHeader field="createdAt" label="Date" currentField={sortField} currentOrder={sortOrder} onSort={handleSort} />
+          </th>
+        );
+      case "amount":
+        return (
+          <th key={colId} scope="col" className="px-4 py-2.5 text-right">
+            <SortHeader field="amount" label="Amount" currentField={sortField} currentOrder={sortOrder} onSort={handleSort} />
+          </th>
+        );
+    }
+  };
+
+  const renderBodyCell = (colId: PaymentListColumnId, payment: Payment) => {
+    switch (colId) {
+      case "reference":
+        return (
+          <td key={colId} className="px-4 py-2.5">
+            <Link
+              href={`/payments/${payment.id}`}
+              onClick={(e) => e.stopPropagation()}
+              className="text-sm font-semibold text-zinc-900 hover:text-[#0077B6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF] rounded"
+            >
+              {payment.reference}
+            </Link>
+            {payment.description && (
+              <p className="text-xs text-zinc-500 truncate max-w-[220px]">{payment.description}</p>
+            )}
+          </td>
+        );
+      case "status":
+        return (
+          <td key={colId} className="px-4 py-2.5">
+            <PaymentStatusBadge status={payment.status} size="sm" dot />
+          </td>
+        );
+      case "parties":
+        return (
+          <td key={colId} className="px-4 py-2.5 whitespace-nowrap">
+            <span className="text-xs text-zinc-700 font-medium">{payment.sender.name}</span>
+            <span className="mx-1.5 text-zinc-300" aria-hidden="true">→</span>
+            <span className="text-xs text-zinc-700 font-medium">{payment.recipient.name}</span>
+          </td>
+        );
+      case "network":
+        return (
+          <td key={colId} className="px-4 py-2.5">
+            <span className="text-xs text-zinc-600 capitalize">{payment.network ?? "—"}</span>
+          </td>
+        );
+      case "createdAt":
+        return (
+          <td key={colId} className="px-4 py-2.5 text-right whitespace-nowrap">
+            <span className="text-xs text-zinc-600 tabular-nums">{f.date(payment.createdAt)}</span>
+          </td>
+        );
+      case "amount":
+        return (
+          <td key={colId} className="px-4 py-2.5 text-right whitespace-nowrap">
+            <span className="text-sm font-bold text-zinc-900 tabular-nums">
+              {f.amount(payment.amount, payment.currency, { withCode: false })}
+            </span>
+            <span className="text-xs text-zinc-500 ml-1">{payment.currency}</span>
+          </td>
+        );
+    }
+  };
 
   return (
     <div className="space-y-6">
       {/* ── Summary stat cards ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
-          { label: "Total Volume",  value: `$${fmt2(totalVolumeUsd)}`, sub: "USD equivalent",      accent: "bg-[#55C2FF]/10", icon: "💳" },
-          { label: "Completed",     value: String(completedCount),     sub: "Settled on-chain",     accent: "bg-emerald-100", icon: "✅" },
-          { label: "In Progress",   value: String(inProgressCount),    sub: "Pending or processing",accent: "bg-amber-100",   icon: "⏳" },
-          { label: "Failed",        value: String(failedCount),        sub: "Requires attention",   accent: "bg-red-100",     icon: "❌" },
+          { label: "Total Volume",  value: `$${fmt2(totalVolumeUsd)}`, sub: "USD equivalent",       accent: "bg-[#55C2FF]/10", icon: "💳" },
+          { label: "Completed",     value: String(completedCount),     sub: "Settled on-chain",     accent: "bg-emerald-100",  icon: "✅" },
+          { label: "In Progress",   value: String(inProgressCount),    sub: "Pending or processing",accent: "bg-amber-100",    icon: "⏳" },
+          { label: "Failed",        value: String(failedCount),        sub: "Requires attention",   accent: "bg-red-100",      icon: "❌" },
         ].map(({ label, value, sub, accent, icon }) => (
           <div key={label} className="bg-white rounded-2xl border border-zinc-200 shadow-sm p-5">
             <div className={`inline-flex h-8 w-8 items-center justify-center rounded-xl ${accent} mb-3 text-base select-none`}>
@@ -498,7 +665,6 @@ export function PaymentsListClient({
 
       {/* ── Table card ── */}
       <div className="bg-white rounded-2xl border border-zinc-200 shadow-sm overflow-hidden">
-
         {/* ── Status tab strip ── */}
         <div className="px-5 pt-4 border-b border-zinc-100">
           <div
@@ -508,9 +674,10 @@ export function PaymentsListClient({
           >
             {STATUS_TABS.map(({ value, label }) => {
               const isActive = filters.status === value;
-              // Count for each tab
               const tabCount = value === ""
-                ? totalCount
+                ? (simulateLarge ? MOCK_TOTAL_ROWS : totalCount)
+                : simulateLarge
+                ? mockLargeRows.filter((p) => p.status === value).length
                 : getPaymentsSync({ status: value || undefined }, 1, 9999).total;
 
               return (
@@ -520,19 +687,15 @@ export function PaymentsListClient({
                   aria-selected={isActive}
                   type="button"
                   onClick={() => patch({ status: value })}
-                  className={`
-                    inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 h-8 text-xs font-medium
-                    transition-colors cursor-pointer shrink-0
-                    ${isActive ? STATUS_ACTIVE : STATUS_INACTIVE}
-                  `}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 h-8 text-xs font-medium transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF] ${
+                    isActive ? STATUS_ACTIVE : STATUS_INACTIVE
+                  }`}
                 >
                   {label}
                   <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                    isActive
-                      ? "bg-white/20 text-white"
-                      : "bg-zinc-100 text-zinc-500"
+                    isActive ? "bg-white/20 text-white" : "bg-zinc-100 text-zinc-500"
                   }`}>
-                    {tabCount}
+                    {tabCount.toLocaleString()}
                   </span>
                 </button>
               );
@@ -540,10 +703,9 @@ export function PaymentsListClient({
           </div>
         </div>
 
-        {/* ── Search + filter toolbar ── */}
+        {/* ── Search + filter + columns toolbar ── */}
         <div className="px-5 py-3 border-b border-zinc-100 space-y-3">
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Search */}
             <div className="relative flex-1 min-w-[180px] max-w-sm">
               <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-zinc-400">
                 <SearchIcon />
@@ -558,7 +720,6 @@ export function PaymentsListClient({
               />
             </div>
 
-            {/* Network select */}
             <Select
               options={NETWORK_OPTIONS}
               value={filters.network}
@@ -567,11 +728,10 @@ export function PaymentsListClient({
               aria-label="Filter by network"
             />
 
-            {/* Advanced toggle */}
             <button
               type="button"
               onClick={() => setShowAdvanced((s) => !s)}
-              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-sm font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF] ${
                 showAdvanced || filters.dateFrom || filters.dateTo
                   ? "border-[#55C2FF] bg-[#55C2FF]/10 text-[#0077B6]"
                   : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
@@ -582,12 +742,43 @@ export function PaymentsListClient({
               Date range
             </button>
 
-            {/* Clear all */}
+            <ColumnsMenu
+              columns={PAYMENT_LIST_COLUMNS}
+              layout={columnLayout.layout}
+              onToggle={columnLayout.toggleColumn}
+              onMove={columnLayout.moveColumn}
+              onReset={columnLayout.resetLayout}
+            />
+
+            <button
+              type="button"
+              onClick={() => handleExportCurrentView(false)}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Export current view
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSimulateLarge((prev) => !prev);
+                setLoadedCount(LOAD_BATCH_SIZE);
+              }}
+              className={`inline-flex items-center h-9 px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF] ${
+                simulateLarge
+                  ? "border-amber-400 bg-amber-50 text-amber-900"
+                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+              }`}
+            >
+              {simulateLarge ? "10,000 Rows Active" : "Simulate 10,000 Rows"}
+            </button>
+
             {hasFilters && (
               <button
                 type="button"
                 onClick={resetFilters}
-                className="inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-zinc-200 bg-white text-sm text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-zinc-200 bg-white text-sm text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF]"
               >
                 <XIcon />
                 Clear
@@ -595,7 +786,6 @@ export function PaymentsListClient({
             )}
           </div>
 
-          {/* Advanced: date range */}
           {showAdvanced && (
             <div className="flex flex-wrap gap-3 items-end pt-1 pb-0.5">
               <DateRangeInput
@@ -609,10 +799,12 @@ export function PaymentsListClient({
             </div>
           )}
 
-          {/* Active filter pills */}
-          {pills.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-xs text-zinc-400 mr-1">Active:</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span role="status" aria-live="polite">
+                Loaded <strong className="text-zinc-900">{loadedRows.length.toLocaleString()}</strong> of{" "}
+                <strong className="text-zinc-900">{allRows.length.toLocaleString()}</strong> payments
+              </span>
               {pills.map(({ key, label }) => (
                 <FilterPill
                   key={key}
@@ -621,53 +813,140 @@ export function PaymentsListClient({
                 />
               ))}
             </div>
-          )}
+
+            {selectedIds.size > 0 && (
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-[#0077B6]">
+                  {selectedIds.size.toLocaleString()} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleExportCurrentView(true)}
+                  className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF]"
+                >
+                  Export selected view
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  className="text-xs font-medium text-zinc-600 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF] rounded"
+                >
+                  Clear selection
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* ── Column headers ── */}
-        <div className="flex items-center gap-3 px-5 py-2.5 bg-zinc-50 border-b border-zinc-100">
-          <div className="flex-1">
-            <SortHeader field="reference" label="Reference" currentField={sortField} currentOrder={sortOrder} onSort={handleSort} />
-          </div>
-          <div className="hidden md:block w-52 shrink-0 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-            Parties
-          </div>
-          <div className="hidden lg:block w-20 shrink-0 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-            Network
-          </div>
-          <div className="hidden sm:block w-28 shrink-0 text-right">
-            <SortHeader field="createdAt" label="Date" currentField={sortField} currentOrder={sortOrder} onSort={handleSort} />
-          </div>
-          <div className="w-28 shrink-0 text-right">
-            <SortHeader field="amount" label="Amount" currentField={sortField} currentOrder={sortOrder} onSort={handleSort} />
-          </div>
-          <div className="w-4 shrink-0" aria-hidden="true" />
-        </div>
-
-        {/* ── Rows ── */}
-        {result.data.length === 0 ? (
+        {/* ── Virtualized table ── */}
+        {loadedRows.length === 0 ? (
           <EmptyState hasFilters={hasFilters} onReset={resetFilters} />
         ) : (
-          <ul role="list" aria-label="Payment transactions">
-            {result.data.map((payment) => (
-              <li key={payment.id}>
-                <PaymentRow payment={payment} />
-              </li>
-            ))}
-          </ul>
+          <div
+            ref={scrollParentRef}
+            onScroll={handleScroll}
+            className="max-h-[560px] overflow-auto"
+          >
+            <table className="w-full text-left" aria-rowcount={allRows.length + 1}>
+              <caption className="sr-only">
+                Payment transactions showing {allRows.length} matching records
+              </caption>
+              <thead className="sticky top-0 z-10 bg-zinc-50 border-b border-zinc-200">
+                <tr>
+                  <th scope="col" className="w-10 px-4 py-2.5">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all loaded payments"
+                      checked={loadedAllSelected}
+                      onChange={toggleSelectAllLoaded}
+                      className="h-4 w-4 rounded border-zinc-300 accent-[#20a7ee] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF]"
+                    />
+                  </th>
+                  {visibleColumnIds.map((colId) => renderHeaderCell(colId))}
+                  <th scope="col" className="w-10 px-3 py-2.5 text-right">
+                    <span className="sr-only">Open payment</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {paddingTop > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={visibleColumnIds.length + 2} style={{ height: paddingTop, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                {virtualItems.map((virtualRow) => {
+                  const payment = loadedRows[virtualRow.index];
+                  if (!payment) return null;
+                  const isSelected = selectedIds.has(payment.id);
+                  const isFocused = activeRowIndex === virtualRow.index;
+
+                  return (
+                    <tr
+                      key={payment.id}
+                      data-index={virtualRow.index}
+                      data-selected={isSelected || undefined}
+                      aria-rowindex={virtualRow.index + 2}
+                      tabIndex={virtualRow.index === Math.max(0, activeRowIndex) ? 0 : -1}
+                      onFocus={() => setActiveRowIndex(virtualRow.index)}
+                      onKeyDown={(e) => handleRowKeyDown(e, virtualRow.index, payment)}
+                      onClick={() => router.push(`/payments/${payment.id}`)}
+                      style={{ height: ROW_HEIGHT }}
+                      className={`border-b border-zinc-100 last:border-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#55C2FF] ${
+                        isSelected
+                          ? "bg-sky-50/70"
+                          : isFocused
+                          ? "bg-zinc-50"
+                          : "hover:bg-[#F5F7FA]"
+                      }`}
+                    >
+                      <td
+                        className="px-4 py-2.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Select payment ${payment.reference}`}
+                          checked={isSelected}
+                          onChange={() => toggleRow(payment.id)}
+                          className="h-4 w-4 rounded border-zinc-300 accent-[#20a7ee] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF]"
+                        />
+                      </td>
+                      {visibleColumnIds.map((colId) => renderBodyCell(colId, payment))}
+                      <td className="px-3 py-2.5 text-right text-zinc-400" aria-hidden="true">
+                        <ArrowRightIcon />
+                      </td>
+                    </tr>
+                  );
+                })}
+                {paddingBottom > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={visibleColumnIds.length + 2} style={{ height: paddingBottom, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
 
-        {/* ── Pagination ── */}
-        <Pagination
-          page={page}
-          totalPages={totalPages}
-          total={result.total}
-          pageSize={pageSize}
-          hasPrev={result.hasPrevPage}
-          hasNext={result.hasNextPage}
-          onPage={setPage}
-          onPageSize={handlePageSize}
-        />
+        {/* ── Infinite scroll footer ── */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-zinc-100 bg-zinc-50/60 text-xs text-zinc-600">
+          <span>
+            {hasMore
+              ? `Scroll down to load more (${loadedRows.length.toLocaleString()} / ${allRows.length.toLocaleString()})`
+              : `All ${allRows.length.toLocaleString()} payment(s) loaded`}
+          </span>
+          {hasMore && (
+            <button
+              type="button"
+              onClick={loadMore}
+              disabled={isLoadingMore}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#55C2FF] disabled:opacity-50"
+            >
+              {isLoadingMore && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+              Load more
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

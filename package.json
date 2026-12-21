@@ -30,6 +30,7 @@
     "@stellar/stellar-sdk": "^17.1.0",
     "@tanstack/react-query": "^5.108.3",
     "@tanstack/react-query-devtools": "^5.108.3",
+    "@tanstack/react-virtual": "^3.15.4",
     "clsx": "^2.1.1",
     "lucide-react": "^1.48.0",
     "next": "16.1.4",
