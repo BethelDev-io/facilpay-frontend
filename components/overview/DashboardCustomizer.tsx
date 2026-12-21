@@ -14,6 +14,7 @@ const WIDGET_LABELS: Record<DashboardWidgetId, string> = {
   paymentLink: 'Payment link',
   recentPayments: 'Recent payments',
   integrations: 'Developer settings links',
+  revenueGoal: 'Revenue goal',
 };
 
 interface DashboardCustomizerProps {
