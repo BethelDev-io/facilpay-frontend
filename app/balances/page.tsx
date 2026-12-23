@@ -8,6 +8,7 @@ import TrustlinesCard from '@/components/balances/TrustlinesCard';
 import AccountActivityTable from '@/components/balances/AccountActivityTable';
 import BalanceHistoryChart from '@/components/balances/BalanceHistoryChart';
 import AddTrustlineModal from '@/components/balances/AddTrustlineModal';
+import ClaimableBalancesPanel from '@/components/balances/ClaimableBalancesPanel';
 import {
   FormattedBalance,
   HorizonBalanceEffect,
@@ -18,6 +19,8 @@ import {
   fetchHorizonAccount,
   fundWithFriendbot,
   parseHorizonBalances,
+  fetchClaimableBalances,
+  type ClaimableBalance,
 } from '@/lib/stellar/horizon';
 import { calculateTotalPortfolioUsd } from '@/lib/stellar/prices';
 import { useFormat } from '@/lib/i18n/use-format';
@@ -28,6 +31,7 @@ import {
   getStoredNetworkMode,
   isFriendbotAvailable,
 } from '@/lib/network-mode';
+import { CLAIMABLE_COUNT_KEY } from '@/components/Navbar';
 
 const DEMO_MERCHANT_ACCOUNT = 'GDYTYQZ72P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5E7A';
 const DEMO_UNFUNDED_ACCOUNT = 'GCRQYQZ72P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5E7A';
@@ -47,6 +51,38 @@ export default function BalancesPage() {
   const [isFunding, setIsFunding] = useState<boolean>(false);
   const [fundingMessage, setFundingMessage] = useState<{ text: string; isSuccess: boolean } | null>(null);
   const [isAddTrustlineOpen, setIsAddTrustlineOpen] = useState<boolean>(false);
+
+  // Claimable balances (payments sent without an active trustline)
+  const [claimableBalances, setClaimableBalances] = useState<ClaimableBalance[]>([]);
+
+  // Demo claimable balances so the feature is visible in development
+  useEffect(() => {
+    const demos: ClaimableBalance[] = [
+      {
+        id: '00000000a93c021222f6749cfff50a2f78f1cf4c5b474b966ce86c18fa0a95a9',
+        asset: 'USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+        assetCode: 'USDC',
+        assetIssuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+        amount: '250.0000000',
+        sponsor: 'GDYTYQZ72P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5E7A',
+        lastModifiedAt: '2026-12-18T10:24:00Z',
+        stellarExpertUrl: 'https://stellar.expert/explorer/testnet/claimable-balance/00000000a93c021222f6749cfff50a2f78f1cf4c5b474b966ce86c18fa0a95a9',
+        claimants: [{ destination: DEMO_MERCHANT_ACCOUNT, predicate: { unconditional: true } }],
+      },
+    ];
+    setClaimableBalances(demos);
+    sessionStorage.setItem(CLAIMABLE_COUNT_KEY, String(demos.length));
+  }, []);
+
+  // Fetch real claimable balances from Horizon when available (overlay on demo data)
+  useEffect(() => {
+    fetchClaimableBalances(DEMO_MERCHANT_ACCOUNT).then((items) => {
+      if (items.length > 0) {
+        setClaimableBalances(items);
+        sessionStorage.setItem(CLAIMABLE_COUNT_KEY, String(items.length));
+      }
+    });
+  }, []);
 
   // Initial balances for the demo merchant
   const [balances, setBalances] = useState<FormattedBalance[]>(() => {
@@ -400,6 +436,55 @@ export default function BalancesPage() {
     assetThresholdsStore.set(thresholdDrafts);
   };
 
+  // Claim a claimable balance — if trustline is missing, add it first
+  const handleClaimBalance = async (balance: ClaimableBalance, needsTrustline: boolean) => {
+    if (needsTrustline && balance.assetIssuer) {
+      // Add trustline first (simulated)
+      await handleConfirmAddTrustline({
+        code: balance.assetCode,
+        issuer: balance.assetIssuer,
+      });
+    }
+
+    // Simulate claiming the balance (in production: build + sign claimClaimableBalance tx)
+    await new Promise<void>((resolve) => setTimeout(resolve, 1200));
+
+    // Add the claimed amount to balances
+    setBalances((prev) => prev.map((b) => {
+      if (b.assetCode === balance.assetCode) {
+        const claimed = parseFloat(balance.amount);
+        return { ...b, totalBalance: b.totalBalance + claimed, availableBalance: b.availableBalance + claimed };
+      }
+      return b;
+    }));
+
+    // Update the pending count
+    setClaimableBalances((prev) => {
+      const updated = prev.filter((b) => b.id !== balance.id);
+      sessionStorage.setItem(CLAIMABLE_COUNT_KEY, String(updated.length));
+      return updated;
+    });
+
+    toast(`Claimed ${parseFloat(balance.amount).toLocaleString()} ${balance.assetCode}`, 'success');
+
+    setOperations((prev) => [
+      {
+        id: `op_${Date.now()}`,
+        type: 'claim_claimable_balance',
+        typeLabel: 'Claimable Balance Claimed',
+        createdAt: new Date().toISOString(),
+        transactionHash: `${Date.now().toString(16)}claim00000000000000000000000000000000000000000000`.slice(0, 64),
+        stellarExpertUrl: balance.stellarExpertUrl,
+        details: {
+          amount: balance.amount,
+          assetCode: balance.assetCode,
+          assetIssuer: balance.assetIssuer,
+        },
+      },
+      ...prev,
+    ]);
+  };
+
   const totalUsd = useMemo(() => {
     return calculateTotalPortfolioUsd(balances);
   }, [balances]);
@@ -535,6 +620,15 @@ export default function BalancesPage() {
           isFunding={isFunding}
           canFundWithFriendbot={showFriendbot}
         />
+
+        {/* 1b. Claimable Balances — payments held on-chain without a trustline */}
+        {!isUnfunded && claimableBalances.length > 0 && (
+          <ClaimableBalancesPanel
+            claimableBalances={claimableBalances}
+            existingAssetCodes={existingCodes}
+            onClaim={handleClaimBalance}
+          />
+        )}
 
         {/* 2. Balances Table & Native XLM Reserve Breakdown */}
         {!isUnfunded && <BalancesTable balances={balances} />}
