@@ -4,6 +4,7 @@ import React, { useState, useMemo } from 'react';
 import DashboardLayout from '@/components/DashboardLayout';
 import ExportModal from '@/components/ExportModal';
 import NewPayoutModal from '@/components/payouts/NewPayoutModal';
+import BulkPayoutModal from '@/components/payouts/BulkPayoutModal';
 import SavedDestinationsModal from '@/components/payouts/SavedDestinationsModal';
 import Sep24TrackerModal from '@/components/payouts/Sep24TrackerModal';
 import ScheduledPayoutsCard from '@/components/payouts/ScheduledPayoutsCard';
@@ -35,6 +36,7 @@ export default function PayoutsPage() {
   // Modal State
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isNewPayoutOpen, setIsNewPayoutOpen] = useState(false);
+  const [isBulkPayoutOpen, setIsBulkPayoutOpen] = useState(false);
   useQuickAction('new-payout', () => setIsNewPayoutOpen(true));
   const [isSavedDestinationsOpen, setIsSavedDestinationsOpen] = useState(false);
   const [trackingPayout, setTrackingPayout] = useState<PayoutRecord | null>(null);
@@ -170,6 +172,13 @@ export default function PayoutsPage() {
             </button>
 
             {/* New Payout Primary Button */}
+            <button
+              type="button"
+              onClick={() => setIsBulkPayoutOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-2 text-xs font-semibold text-zinc-700 shadow-sm hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+            >
+              Bulk Payout
+            </button>
             <button
               type="button"
               id="new-payout-btn"
@@ -447,6 +456,11 @@ export default function PayoutsPage() {
         balances={balances}
         savedDestinations={savedDestinations}
         onAddSavedDestination={handleAddSavedDestination}
+        onCompletePayout={handleCompletePayout}
+      />
+      <BulkPayoutModal
+        isOpen={isBulkPayoutOpen}
+        onClose={() => setIsBulkPayoutOpen(false)}
         onCompletePayout={handleCompletePayout}
       />
 

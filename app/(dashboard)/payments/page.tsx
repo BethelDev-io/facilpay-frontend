@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ASSET_TYPES, PAYMENT_STATUSES, type PaymentRecord } from '@/lib/types';
 import { PaymentStatusBadge } from '@/components/payments/PaymentStatusBadge';
+import InvoiceRemindersPanel from '@/components/payments/InvoiceRemindersPanel';
 import { PAYMENT_STATUS_META } from '@/components/payments/payment-status';
 import { SavedViewsTabs } from '@/components/payments/SavedViewsTabs';
 import {
@@ -26,6 +27,7 @@ const ExportModal = dynamic(() => import('@/components/ExportModal'), {
 const PaymentDetailModal = dynamic(() => import('@/components/PaymentDetailModal'), { ssr: false });
 import {
   INITIAL_PAYMENTS,
+  INITIAL_INVOICES,
   PAYMENT_EXPORT_COLUMNS,
   generateLargePayments,
 } from '@/lib/mockData';
@@ -418,6 +420,10 @@ function PaymentsPageContent() {
           </div>
         </div>
 
+        <InvoiceRemindersPanel
+          invoices={INITIAL_INVOICES.filter((invoice) => invoice.status === 'open')}
+        />
+
         {/* Payments Data Table */}
         <div className="rounded-2xl border border-zinc-200 bg-white shadow-sm overflow-hidden dark:border-zinc-800 dark:bg-zinc-900/60">
           <div
@@ -506,16 +512,18 @@ function PaymentsPageContent() {
                         <PaymentStatusBadge status={payment.status} size="sm" />
                       </td>
                       <td className="px-5 py-4">
-                        <a
-                          href={payment.stellarExpertUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="font-mono text-[11px] text-sky-600 hover:underline dark:text-sky-400"
-                          title="View on Stellar Expert"
-                        >
-                          {payment.txHash.slice(0, 8)}...{payment.txHash.slice(-6)}
-                        </a>
+                        {payment.txHash ? (
+                          <a
+                            href={payment.stellarExpertUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-mono text-[11px] text-sky-600 hover:underline dark:text-sky-400"
+                            title="View on Stellar Expert"
+                          >
+                            {payment.txHash.slice(0, 8)}...{payment.txHash.slice(-6)}
+                          </a>
+                        ) : <span className="text-zinc-400">—</span>}
                       </td>
                       <td className="px-5 py-4 text-right">
                         <button
