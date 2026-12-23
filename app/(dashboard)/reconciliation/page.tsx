@@ -14,6 +14,13 @@ import {
 } from "@/lib/reconciliation";
 import { generateCsv, triggerCsvDownload } from "@/lib/csvExport";
 import type { ExportColumn } from "@/lib/types";
+import {
+  downloadAccountingExport,
+  ACCOUNTING_FORMATS,
+  FIAT_CURRENCIES,
+  type AccountingFormat,
+  type FiatCurrency,
+} from "@/lib/accountingExport";
 
 const activities = createReconciliationActivities(INITIAL_PAYMENTS, INITIAL_REFUNDS, INITIAL_PAYOUTS);
 const initialStatement = createSampleStatement(activities);
@@ -85,6 +92,9 @@ export default function ReconciliationPage() {
   const [assetFilter, setAssetFilter] = useState("ALL");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  const [exportFormat, setExportFormat] = useState<AccountingFormat>("generic");
+  const [fiatCurrency, setFiatCurrency] = useState<FiatCurrency>("USD");
+  const [showExportPanel, setShowExportPanel] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const allRows = useMemo(
@@ -149,20 +159,24 @@ export default function ReconciliationPage() {
   };
 
   const handleExport = () => {
-    const exportRows = visibleRows.map((row): ExportRow => ({
-      status: row.status,
-      activityType: row.activity?.type ?? "",
-      activityId: row.activity?.id ?? "",
-      activityDate: row.activity?.date ?? "",
-      statementDate: row.statement?.date ?? "",
-      reference: referenceText(row),
-      asset: rowAsset(row) ?? "",
-      expectedAmount: row.activity ? row.activity.amount.toFixed(7) : "",
-      statementAmount: row.statement ? row.statement.amount.toFixed(7) : "",
-      difference: row.difference === undefined ? "" : row.difference.toFixed(7),
-    }));
-    const dateLabel = new Date().toISOString().slice(0, 10);
-    triggerCsvDownload(generateCsv(exportRows, exportColumns), `facilpay-reconciliation-${dateLabel}.csv`);
+    if (exportFormat === "generic") {
+      const exportRows = visibleRows.map((row): ExportRow => ({
+        status: row.status,
+        activityType: row.activity?.type ?? "",
+        activityId: row.activity?.id ?? "",
+        activityDate: row.activity?.date ?? "",
+        statementDate: row.statement?.date ?? "",
+        reference: referenceText(row),
+        asset: rowAsset(row) ?? "",
+        expectedAmount: row.activity ? row.activity.amount.toFixed(7) : "",
+        statementAmount: row.statement ? row.statement.amount.toFixed(7) : "",
+        difference: row.difference === undefined ? "" : row.difference.toFixed(7),
+      }));
+      const dateLabel = new Date().toISOString().slice(0, 10);
+      triggerCsvDownload(generateCsv(exportRows, exportColumns), `facilpay-reconciliation-${dateLabel}.csv`);
+    } else {
+      downloadAccountingExport(exportFormat, activities, fiatCurrency, startDate || undefined, endDate || undefined);
+    }
   };
 
   return (
@@ -190,15 +204,90 @@ export default function ReconciliationPage() {
             <FileUp className="h-4 w-4" aria-hidden="true" />
             Import statement
           </button>
-          <button
-            type="button"
-            onClick={handleExport}
-            disabled={visibleRows.length === 0}
-            className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            Export report
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowExportPanel((v) => !v)}
+              disabled={visibleRows.length === 0}
+              className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Export report
+            </button>
+            {showExportPanel && (
+              <div className="absolute right-0 top-full mt-2 z-30 w-80 rounded-xl border border-zinc-200 bg-white p-4 shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
+                <h3 className="text-xs font-bold text-zinc-900 dark:text-white mb-3">Export options</h3>
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Format</label>
+                    <select
+                      value={exportFormat}
+                      onChange={(e) => setExportFormat(e.target.value as AccountingFormat)}
+                      className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-sky-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+                    >
+                      {ACCOUNTING_FORMATS.map((f) => (
+                        <option key={f.value} value={f.value}>{f.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Reporting currency</label>
+                    <select
+                      value={fiatCurrency}
+                      onChange={(e) => setFiatCurrency(e.target.value as FiatCurrency)}
+                      className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-sky-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+                    >
+                      {FIAT_CURRENCIES.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">From date</label>
+                      <input
+                        type="date"
+                        value={startDate}
+                        onChange={(e) => setStartDate(e.target.value)}
+                        className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-2 text-xs text-zinc-800 focus:border-sky-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">To date</label>
+                      <input
+                        type="date"
+                        value={endDate}
+                        onChange={(e) => setEndDate(e.target.value)}
+                        className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-2 text-xs text-zinc-800 focus:border-sky-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                  {exportFormat !== "generic" && (
+                    <p className="text-[11px] text-zinc-500 leading-relaxed">
+                      Fiat amounts use indicative exchange rates. Verify against your exchange before filing.
+                    </p>
+                  )}
+                  <div className="flex justify-end gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => setShowExportPanel(false)}
+                      className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { handleExport(); setShowExportPanel(false); }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#000F24] px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 dark:bg-[#55C2FF] dark:text-black"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 

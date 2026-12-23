@@ -4,7 +4,10 @@ import { useMemo, useState, useEffect, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { AnalyticsInsights } from "@/components/analytics/AnalyticsInsights";
+import RecurringRevenueSection from "@/components/analytics/RecurringRevenueSection";
 import { useFormat } from "@/lib/i18n/use-format";
+import { getStoredSubscriptions, INITIAL_SUBSCRIPTIONS } from "@/lib/subscriptions";
+import type { Subscription } from "@/lib/types";
 import {
   parseCompareParam,
   formatDelta,
@@ -74,6 +77,7 @@ export default function AnalyticsPage() {
   const [dateRange, setDateRange] = useState<RangePreset>("90d");
   const [asset, setAsset] = useState<Asset>("All");
   const [hiddenSeries, setHiddenSeries] = useState<Record<string, boolean>>({});
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>(INITIAL_SUBSCRIPTIONS);
 
   // ── Compare mode: read from URL, fall back to "none" ──
   const [compareMode, setCompareModeState] = useState<CompareMode>(() =>
@@ -99,6 +103,10 @@ export default function AnalyticsPage() {
   useEffect(() => {
     setCompareModeState(parseCompareParam(searchParams.get("compare")));
   }, [searchParams]);
+
+  useEffect(() => {
+    setSubscriptions(getStoredSubscriptions());
+  }, []);
 
   const data = useMemo(() => {
     if (granularity === "month") return baseSeries;
@@ -253,6 +261,13 @@ export default function AnalyticsPage() {
           compareLabel={COMPARE_LABELS[compareMode]}
           visibleSeries={visibleSeries}
           toggleSeries={toggleSeries}
+        />
+
+        <RecurringRevenueSection
+          subscriptions={subscriptions}
+          range={dateRange}
+          compare={isComparing}
+          compareLabel={COMPARE_LABELS[compareMode]}
         />
 
         <AnalyticsInsights range={dateRange} asset={asset === "All" ? undefined : asset} />

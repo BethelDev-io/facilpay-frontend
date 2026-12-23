@@ -94,6 +94,16 @@ export interface HorizonOperation {
   };
 }
 
+export interface HorizonBalanceEffect {
+  id: string;
+  type: string;
+  createdAt: string;
+  assetCode: string;
+  assetIssuer?: string;
+  amount: number;
+  direction: 'credit' | 'debit';
+}
+
 /**
  * Curated asset offered in the trustline and path-payment pickers.
  */
@@ -314,6 +324,70 @@ export async function fetchAccountOperations(
   }
 }
 
+/** Loads balance-changing effects for reconstructing historical account balances. */
+export async function fetchAccountEffects(
+  accountId: string,
+  horizonUrl = HORIZON_TESTNET_URL
+): Promise<HorizonBalanceEffect[]> {
+  const res = await fetch(
+    `${horizonUrl}/accounts/${accountId}/effects?order=desc&limit=200`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) throw new Error(`Horizon effects request failed: ${res.status} ${res.statusText}`);
+
+  const data = await res.json();
+  const records = data._embedded?.records ?? [];
+  return records.flatMap((effect: Record<string, unknown>) => {
+    if (typeof effect.created_at !== 'string') return [];
+    const effectId = String(effect.id);
+    const type = String(effect.type);
+    const assetCode = (assetType: unknown, code: unknown) =>
+      assetType === 'native' || typeof code !== 'string' ? 'XLM' : code;
+
+    if (type === 'trade') {
+      return [
+        {
+          id: `${effectId}:sold`,
+          type,
+          createdAt: effect.created_at,
+          assetCode: assetCode(effect.sold_asset_type, effect.sold_asset_code),
+          assetIssuer: typeof effect.sold_asset_issuer === 'string' ? effect.sold_asset_issuer : undefined,
+          amount: Number(effect.sold_amount),
+          direction: 'debit' as const,
+        },
+        {
+          id: `${effectId}:bought`,
+          type,
+          createdAt: effect.created_at,
+          assetCode: assetCode(effect.bought_asset_type, effect.bought_asset_code),
+          assetIssuer: typeof effect.bought_asset_issuer === 'string' ? effect.bought_asset_issuer : undefined,
+          amount: Number(effect.bought_amount),
+          direction: 'credit' as const,
+        },
+      ].filter((movement) => Number.isFinite(movement.amount));
+    }
+
+    const isAccountCreated = type === 'account_created';
+    const direction = isAccountCreated || type === 'account_credited' || type === 'trustline_credited'
+      ? 'credit'
+      : type === 'account_debited' || type === 'trustline_debited'
+      ? 'debit'
+      : null;
+    const amount = Number(isAccountCreated ? effect.starting_balance : effect.amount);
+    if (!direction || !Number.isFinite(amount)) return [];
+
+    return [{
+      id: effectId,
+      type,
+      createdAt: effect.created_at,
+      assetCode: isAccountCreated ? 'XLM' : assetCode(effect.asset_type, effect.asset_code),
+      assetIssuer: typeof effect.asset_issuer === 'string' ? effect.asset_issuer : undefined,
+      amount,
+      direction,
+    }];
+  });
+}
+
 /**
  * Quote for a strict-receive path payment returned by {@link findStrictReceiveQuote}.
  *
@@ -416,6 +490,66 @@ export async function findStrictReceiveQuote(params: {
   };
 }
 
+// ─── Claimable Balances ───────────────────────────────────────────────────────
+
+/**
+ * A single claimable balance entry as returned by Horizon's
+ * `/claimable_balances` endpoint.
+ */
+export interface ClaimableBalance {
+  id: string;
+  asset: string;         // e.g. "USDC:GBBD47..." or "native"
+  assetCode: string;
+  assetIssuer?: string;
+  amount: string;        // decimal string, e.g. "250.0000000"
+  sponsor: string;       // account that created the balance
+  /** ISO 8601 timestamp of the last_modified_time */
+  lastModifiedAt?: string;
+  stellarExpertUrl: string;
+  /** Raw predicate object from Horizon */
+  claimants: Array<{
+    destination: string;
+    predicate: Record<string, unknown>;
+  }>;
+}
+
+/**
+ * Fetches claimable balances where `accountId` is listed as a claimant.
+ * Returns an empty array when the account has none or Horizon can't be reached.
+ */
+export async function fetchClaimableBalances(
+  accountId: string,
+  horizonUrl = HORIZON_TESTNET_URL
+): Promise<ClaimableBalance[]> {
+  try {
+    const res = await fetch(
+      `${horizonUrl}/claimable_balances?claimant=${encodeURIComponent(accountId)}&order=desc&limit=50`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const records: any[] = data._embedded?.records ?? [];
+
+    return records.map((r): ClaimableBalance => {
+      const isNative = r.asset === 'native';
+      const [code, issuer] = isNative ? ['XLM', undefined] : r.asset.split(':');
+      return {
+        id: r.id,
+        asset: r.asset,
+        assetCode: code ?? r.asset,
+        assetIssuer: issuer,
+        amount: r.amount,
+        sponsor: r.sponsor,
+        lastModifiedAt: r.last_modified_time,
+        stellarExpertUrl: `https://stellar.expert/explorer/testnet/claimable-balance/${r.id}`,
+        claimants: Array.isArray(r.claimants) ? r.claimants : [],
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
 // ─── Network Status (#123) ────────────────────────────────────────────────────
 
 export type HorizonHealthStatus = 'healthy' | 'degraded' | 'down';
@@ -424,6 +558,14 @@ export interface HorizonNetworkStatus {
   status: HorizonHealthStatus;
   latestLedger: number | null;
   baseFee: number | null;
+  /** p50 fee from fee_stats — a "standard" fee level */
+  p50Fee: number | null;
+  /** p90 fee from fee_stats — a "high" fee under congestion */
+  p90Fee: number | null;
+  /** p99 fee from fee_stats — surge pricing indicator */
+  p99Fee: number | null;
+  /** True when p99 is significantly above base, indicating network congestion */
+  isSurging: boolean;
   lastCheckedAt: number; // Date.now()
   error?: string;
 }
@@ -442,14 +584,18 @@ export async function fetchHorizonStatus(
     });
     clearTimeout(timeout);
     if (!res.ok) {
-      return { status: 'degraded', latestLedger: null, baseFee: null, lastCheckedAt, error: `HTTP ${res.status}` };
+      return { status: 'degraded', latestLedger: null, baseFee: null, p50Fee: null, p90Fee: null, p99Fee: null, isSurging: false, lastCheckedAt, error: `HTTP ${res.status}` };
     }
     const data = await res.json();
     const baseFee = Number(data.last_ledger_base_fee ?? data.fee_charged?.min ?? 100);
     const latestLedger = Number(data.last_ledger ?? null);
-    return { status: 'healthy', latestLedger, baseFee, lastCheckedAt };
+    const p50Fee = Number(data.fee_charged?.p50 ?? baseFee);
+    const p90Fee = Number(data.fee_charged?.p90 ?? baseFee);
+    const p99Fee = Number(data.fee_charged?.p99 ?? baseFee);
+    const isSurging = p99Fee > baseFee * 5;
+    return { status: 'healthy', latestLedger, baseFee, p50Fee, p90Fee, p99Fee, isSurging, lastCheckedAt };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Network error';
-    return { status: 'down', latestLedger: null, baseFee: null, lastCheckedAt, error: msg };
+    return { status: 'down', latestLedger: null, baseFee: null, p50Fee: null, p90Fee: null, p99Fee: null, isSurging: false, lastCheckedAt, error: msg };
   }
 }

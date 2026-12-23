@@ -366,3 +366,150 @@ export async function exportWithProgress<T extends Record<string, any>>({
 
   return true;
 }
+
+// ─── CSV parsing & customer import template ───────────────────────────────────
+
+/**
+ * Parses an RFC 4180 CSV string into header names and data rows.
+ * Handles UTF-8 BOM, quoted fields, escaped double quotes (""), and embedded
+ * commas or newlines.
+ */
+export function parseCsv(csvText: string): { headers: string[]; rows: string[][] } {
+  const input = csvText.replace(/^\uFEFF/, '');
+  const records: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    const next = input[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r' && next === '\n') {
+      row.push(field);
+      records.push(row);
+      row = [];
+      field = '';
+      i++;
+    } else if (ch === '\n' || ch === '\r') {
+      row.push(field);
+      records.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+
+  // Push trailing field/row if non-empty
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    records.push(row);
+  }
+
+  const nonEmpty = records.filter((r) => r.some((cell) => cell.trim() !== ''));
+  if (nonEmpty.length === 0) {
+    return { headers: [], rows: [] };
+  }
+
+  const headers = nonEmpty[0].map((h) => h.trim());
+  const rows = nonEmpty.slice(1).map((r) => {
+    const padded = [...r];
+    while (padded.length < headers.length) padded.push('');
+    return padded;
+  });
+
+  return { headers, rows };
+}
+
+export const CUSTOMER_IMPORT_FIELDS = [
+  'name',
+  'email',
+  'walletAddress',
+  'tags',
+] as const;
+export type CustomerImportField = (typeof CUSTOMER_IMPORT_FIELDS)[number];
+
+export type CustomerColumnMapping = Record<CustomerImportField, number | null>;
+
+/** Generates a sample CSV template for importing customers. */
+export function generateCustomerImportTemplateCsv(): string {
+  const columns: ExportColumn<Record<string, string>>[] = [
+    { key: 'name', label: 'Name', selected: true },
+    { key: 'email', label: 'Email', selected: true },
+    { key: 'walletAddress', label: 'Wallet Address', selected: true },
+    { key: 'tags', label: 'Tags', selected: true },
+  ];
+
+  const sampleRows = [
+    {
+      name: 'Ada Obi',
+      email: 'ada@northstar.io',
+      walletAddress: 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF',
+      tags: 'vip, enterprise',
+    },
+    {
+      name: 'Liam Grant',
+      email: 'liam@retailedge.com',
+      walletAddress: 'MA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVAAAAAAAAAAAAAJLK',
+      tags: 'migrated',
+    },
+  ];
+
+  return generateCsv(sampleRows, columns);
+}
+
+/**
+ * Best-effort auto-mapping of arbitrary CSV headers to FacilPay customer fields.
+ */
+export function autoMapCustomerHeaders(headers: string[]): CustomerColumnMapping {
+  const mapping: CustomerColumnMapping = {
+    name: null,
+    email: null,
+    walletAddress: null,
+    tags: null,
+  };
+
+  headers.forEach((raw, idx) => {
+    const norm = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (mapping.name === null && ['name', 'fullname', 'customername', 'customer'].includes(norm)) {
+      mapping.name = idx;
+    } else if (mapping.email === null && ['email', 'emailaddress', 'customeremail', 'mail'].includes(norm)) {
+      mapping.email = idx;
+    } else if (
+      mapping.walletAddress === null &&
+      [
+        'wallet',
+        'walletaddress',
+        'stellaraddress',
+        'address',
+        'publickey',
+        'accountid',
+        'customerwallet',
+      ].includes(norm)
+    ) {
+      mapping.walletAddress = idx;
+    } else if (mapping.tags === null && ['tags', 'tag', 'labels', 'label', 'segments'].includes(norm)) {
+      mapping.tags = idx;
+    }
+  });
+
+  return mapping;
+}

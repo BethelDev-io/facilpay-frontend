@@ -41,6 +41,7 @@ export default function StepPaymentLink({
   const [expiresAt, setExpiresAt] = useState<string>(
     initialData.expiresAt ? initialData.expiresAt.slice(0, 16) : ''
   );
+  const [dueDate, setDueDate] = useState<string>(initialData.dueDate?.slice(0, 10) ?? '');
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>(
     initialData.productIds ?? []
   );
@@ -113,6 +114,7 @@ export default function StepPaymentLink({
       maxUses: maxUses !== '' ? parseInt(maxUses, 10) : null,
       useCount: 0,
       expiresAt: expiresAt !== '' ? new Date(expiresAt).toISOString() : null,
+      dueDate: dueDate || null,
       ...(selectedProductIds.length > 0 ? { productIds: selectedProductIds } : {}),
     };
 
@@ -430,6 +432,19 @@ export default function StepPaymentLink({
               {errors.expiresAt && <p className="mt-1 text-xs text-rose-500">{errors.expiresAt}</p>}
               <p className="mt-1 text-[11px] text-zinc-400">Leave blank for no expiry</p>
             </div>
+          </div>
+          <div>
+            <label htmlFor="invoice-due-date" className="block text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 mb-1.5">
+              Invoice Due Date (Optional)
+            </label>
+            <input
+              id="invoice-due-date"
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className="w-full rounded-xl border border-zinc-300 px-3.5 py-2.5 text-sm focus:border-sky-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+            />
+            <p className="mt-1 text-[11px] text-zinc-400">Customers can still pay after the due date.</p>
           </div>
 
           {/* Refresh / Update Link Button */}

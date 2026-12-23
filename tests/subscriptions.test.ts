@@ -1,6 +1,8 @@
 import {
   billingIntervalLabel,
+  buildMrrHistory,
   cancelSubscriptionAtPeriodEnd,
+  getRecurringRevenueMetrics,
   getSubscriptionByPortalToken,
   nextBillingDate,
   saveStoredSubscriptions,
@@ -49,5 +51,40 @@ describe("recurring billing schedules", () => {
   test("rejects invalid billing start dates and labels cadence", () => {
     expect(() => nextBillingDate("not-a-date", "monthly")).toThrow("valid billing start date");
     expect(billingIntervalLabel("quarterly")).toBe("Every 3 months");
+  });
+
+  test("normalizes subscription cadence and reports period acquisition and churn", () => {
+    const subscriptions = [
+      {
+        ...INITIAL_SUBSCRIPTIONS[0],
+        status: "ACTIVE" as const,
+        startedAt: "2026-12-10T00:00:00.000Z",
+        amount: 120,
+        interval: "quarterly" as const,
+        cancelledAt: undefined,
+      },
+      {
+        ...INITIAL_SUBSCRIPTIONS[1],
+        status: "CANCELLED" as const,
+        startedAt: "2026-10-01T00:00:00.000Z",
+        cancelledAt: "2026-12-15T00:00:00.000Z",
+      },
+    ];
+    const metrics = getRecurringRevenueMetrics(
+      subscriptions,
+      new Date("2026-12-01T00:00:00.000Z"),
+      new Date("2026-12-20T00:00:00.000Z")
+    );
+
+    expect(metrics).toMatchObject({
+      mrr: 40,
+      activeSubscribers: 1,
+      newSubscribers: 1,
+      churnedSubscribers: 1,
+      churnRate: 1,
+    });
+    const history = buildMrrHistory(subscriptions, new Date("2026-12-01T00:00:00.000Z"), new Date("2026-12-20T00:00:00.000Z"), 3);
+    expect(history[0].mrr).toBe(133);
+    expect(history[2].mrr).toBe(40);
   });
 });
