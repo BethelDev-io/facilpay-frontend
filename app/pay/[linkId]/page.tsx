@@ -75,6 +75,17 @@ export default function HostedPayPage() {
   // Derived link-access guards (#109)
   const linkExpired = isExpired(paymentLink?.expiresAt);
   const linkSoldOut = isSoldOut(paymentLink?.maxUses, paymentLink?.useCount);
+  const dueDateTimestamp = paymentLink?.dueDate
+    ? Date.parse(`${paymentLink.dueDate.slice(0, 10)}T00:00:00.000Z`)
+    : NaN;
+  const todayTimestamp = Date.UTC(
+    new Date().getUTCFullYear(),
+    new Date().getUTCMonth(),
+    new Date().getUTCDate()
+  );
+  const daysOverdue = Number.isFinite(dueDateTimestamp) && todayTimestamp > dueDateTimestamp
+    ? Math.floor((todayTimestamp - dueDateTimestamp) / 86_400_000)
+    : 0;
   const isBlocked = linkExpired || linkSoldOut;
   const usesRemaining =
     paymentLink?.maxUses != null
@@ -276,6 +287,19 @@ export default function HostedPayPage() {
                 }`}>
                   {usesRemaining} use{usesRemaining !== 1 ? 's' : ''} remaining
                 </span>
+              )}
+              {paymentLink?.dueDate && (
+                <div>
+                  {daysOverdue > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                      Overdue · {daysOverdue} day{daysOverdue === 1 ? '' : 's'}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+                      Due {new Date(`${paymentLink.dueDate.slice(0, 10)}T00:00:00.000Z`).toLocaleDateString()}
+                    </span>
+                  )}
+                </div>
               )}
               {/* Expiry badge */}
               {paymentLink?.expiresAt && (

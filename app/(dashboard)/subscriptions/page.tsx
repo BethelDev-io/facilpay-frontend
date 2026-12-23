@@ -195,7 +195,7 @@ export default function SubscriptionsPage() {
 
   const handleCancelSubscription = (id: string) => {
     setSubscriptions((current) => current.map((item) => item.id === id
-      ? { ...item, status: "CANCELLED", cancelAtPeriodEnd: true }
+      ? { ...item, status: "CANCELLED", cancelAtPeriodEnd: true, cancelledAt: new Date().toISOString() }
       : item));
   };
 

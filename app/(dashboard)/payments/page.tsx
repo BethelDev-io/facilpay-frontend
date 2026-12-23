@@ -7,6 +7,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Download, Loader2 } from 'lucide-react';
 import { ASSET_TYPES, PAYMENT_STATUSES, type ExportColumn, type PaymentRecord } from '@/lib/types';
 import { PaymentStatusBadge } from '@/components/payments/PaymentStatusBadge';
+import InvoiceRemindersPanel from '@/components/payments/InvoiceRemindersPanel';
 import { PAYMENT_STATUS_META } from '@/components/payments/payment-status';
 import { SavedViewsTabs } from '@/components/payments/SavedViewsTabs';
 import { ColumnsMenu, type ColumnOption } from '@/components/ui/columns-menu';
@@ -25,6 +26,7 @@ import {
 import { getMerchantUser } from '@/lib/storage';
 import {
   INITIAL_PAYMENTS,
+  INITIAL_INVOICES,
   PAYMENT_EXPORT_COLUMNS,
   generateLargePayments,
 } from '@/lib/mockData';
@@ -685,7 +687,11 @@ function PaymentsPageContent() {
           </div>
         </div>
 
-        {/* Payments Virtualized Data Table */}
+        <InvoiceRemindersPanel
+          invoices={INITIAL_INVOICES.filter((invoice) => invoice.status === 'open')}
+        />
+
+        {/* Payments Data Table */}
         <div className="rounded-2xl border border-zinc-200 bg-white shadow-sm overflow-hidden dark:border-zinc-800 dark:bg-zinc-900/60">
           <div
             id="payments-table"
@@ -741,36 +747,60 @@ function PaymentsPageContent() {
                     </td>
                   </tr>
                 ) : (
-                  <>
-                    {paddingTop > 0 && (
-                      <tr aria-hidden="true">
-                        <td colSpan={visibleColumnIds.length + 1} style={{ height: paddingTop, padding: 0, border: 0 }} />
-                      </tr>
-                    )}
-                    {virtualItems.map((virtualRow) => {
-                      const payment = loadedPayments[virtualRow.index];
-                      if (!payment) return null;
-                      const isSelected = selectedIds.has(payment.id);
-                      const isFocused = activeRowIndex === virtualRow.index;
-
-                      return (
-                        <tr
-                          key={payment.id}
-                          data-index={virtualRow.index}
-                          data-selected={isSelected || undefined}
-                          aria-rowindex={virtualRow.index + 2}
-                          tabIndex={virtualRow.index === Math.max(0, activeRowIndex) ? 0 : -1}
-                          onFocus={() => setActiveRowIndex(virtualRow.index)}
-                          onKeyDown={(e) => handleRowKeyDown(e, virtualRow.index, payment)}
-                          onClick={() => setSelectedPayment(payment)}
-                          style={{ height: ROW_HEIGHT }}
-                          className={`cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 ${
-                            isSelected
-                              ? 'bg-sky-50/70 dark:bg-sky-950/30'
-                              : isFocused
-                              ? 'bg-zinc-50 dark:bg-zinc-800/50'
-                              : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/40'
-                          }`}
+                  filteredPayments.slice(0, 50).map((payment) => (
+                    <tr
+                      key={payment.id}
+                      onClick={() => setSelectedPayment(payment)}
+                      className="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
+                    >
+                      <td className="px-5 py-4 font-mono font-semibold text-zinc-900 dark:text-white">
+                        {payment.id}
+                      </td>
+                      <td className="px-5 py-4 text-zinc-600 dark:text-zinc-400">
+                        {payment.date.slice(0, 10)}{' '}
+                        <span className="text-[10px] text-zinc-400">
+                          {payment.date.slice(11, 16)} UTC
+                        </span>
+                      </td>
+                      <td className="px-5 py-4">
+                        <div className="font-medium text-zinc-900 dark:text-zinc-100">
+                          {payment.customerEmail}
+                        </div>
+                        <div className="font-mono text-[10px] text-zinc-400 truncate max-w-[120px]">
+                          {payment.customerWallet}
+                        </div>
+                      </td>
+                      <td className="px-5 py-4 font-semibold text-zinc-900 dark:text-white">
+                        {f.amount(payment.amount, payment.asset, { withCode: false })}{' '}
+                        <span className="font-normal text-zinc-500">
+                          {payment.asset}
+                        </span>
+                      </td>
+                      <td className="px-5 py-4">
+                        <PaymentStatusBadge status={payment.status} size="sm" />
+                      </td>
+                      <td className="px-5 py-4">
+                        {payment.txHash ? (
+                          <a
+                            href={payment.stellarExpertUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-mono text-[11px] text-sky-600 hover:underline dark:text-sky-400"
+                            title="View on Stellar Expert"
+                          >
+                            {payment.txHash.slice(0, 8)}...{payment.txHash.slice(-6)}
+                          </a>
+                        ) : <span className="text-zinc-400">—</span>}
+                      </td>
+                      <td className="px-5 py-4 text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedPayment(payment);
+                          }}
+                          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-700 shadow-sm hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
                         >
                           <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                             <input

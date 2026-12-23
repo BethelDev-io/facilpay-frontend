@@ -1,6 +1,7 @@
 import type {
   AssetType,
   ExportColumn,
+  InvoiceRecord,
   MerchantBalance,
   PaymentRecord,
   PaymentStatus,
@@ -153,6 +154,27 @@ export const INITIAL_PAYMENTS: PaymentRecord[] = [
     fee: 0.00001,
     description: 'Nordic expansion setup, anchor integration support',
     memo: 'NORDIC-EXP',
+  },
+];
+
+export const INITIAL_INVOICES: InvoiceRecord[] = [
+  {
+    id: 'inv_2026_0042',
+    invoiceNumber: 'INV-2026-0042',
+    customerEmail: 'finance@northstar.studio',
+    amount: 750,
+    asset: 'USDC',
+    dueDate: '2026-12-17',
+    status: 'open',
+  },
+  {
+    id: 'inv_2026_0043',
+    invoiceNumber: 'INV-2026-0043',
+    customerEmail: 'accounts@atelier-lumiere.fr',
+    amount: 200,
+    asset: 'EURC',
+    dueDate: '2026-12-24',
+    status: 'open',
   },
 ];
 
