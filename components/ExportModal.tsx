@@ -20,6 +20,8 @@ interface ExportModalProps<T extends Record<string, any>> {
   filterStartDate?: string | null;
   filterEndDate?: string | null;
   filterSummary?: string;
+  /** Optional columns reflecting the table's current visible & ordered layout. */
+  currentViewColumns?: ExportColumn<T>[];
   onBackendExport?: (selectedColumns: ExportColumn<T>[]) => Promise<void>;
 }
 
@@ -33,6 +35,7 @@ export default function ExportModal<T extends Record<string, any>>({
   filterStartDate,
   filterEndDate,
   filterSummary,
+  currentViewColumns,
   onBackendExport,
 }: ExportModalProps<T>) {
   const f = useFormat();
@@ -311,6 +314,19 @@ export default function ExportModal<T extends Record<string, any>>({
                 <span className="text-xs font-medium text-zinc-500 mr-1">
                   {selectedCount} of {columns.length} selected
                 </span>
+                {currentViewColumns && currentViewColumns.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setColumns(currentViewColumns)}
+                      disabled={isExporting}
+                      className="rounded px-2 py-1 text-xs font-medium text-[#0077B6] hover:bg-sky-50 dark:text-[#55C2FF] dark:hover:bg-sky-950/40"
+                    >
+                      Use current view
+                    </button>
+                    <span className="text-zinc-300 dark:text-zinc-700">|</span>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => handleSelectAll(true)}

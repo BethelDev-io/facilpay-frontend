@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { ASSET_TYPES, isPaymentStatus, type AssetType, type PaymentStatus } from "@/lib/types";
+import type { TableColumnLayout } from "@/lib/local-store";
 
 // ─── Payment list URL state ───────────────────────────────────────────────────
 
@@ -80,6 +81,8 @@ export interface SavedView {
   name: string;
   /** Canonical query string restored when the view is opened */
   query: string;
+  /** Optional saved column order & visibility layout */
+  columns?: TableColumnLayout;
   builtIn?: boolean;
 }
 
@@ -128,6 +131,16 @@ export function findActiveView(views: readonly SavedView[], query: string): Save
   return views.find((view) => canonicalQuery(view.query) === current) ?? null;
 }
 
+function sanitizeColumns(raw: unknown): TableColumnLayout | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const candidate = raw as Partial<TableColumnLayout>;
+  if (!Array.isArray(candidate.order) || !Array.isArray(candidate.visible)) return undefined;
+  const order = candidate.order.filter((id): id is string => typeof id === "string");
+  const visible = candidate.visible.filter((id): id is string => typeof id === "string");
+  if (order.length === 0) return undefined;
+  return { order: [...new Set(order)], visible: [...new Set(visible)] };
+}
+
 function sanitizeState(raw: unknown): SavedViewsState {
   if (!raw || typeof raw !== "object") return EMPTY_STATE;
   const candidate = raw as Partial<SavedViewsState>;
@@ -137,7 +150,16 @@ function sanitizeState(raw: unknown): SavedViewsState {
           (v): v is SavedView =>
             !!v && typeof v.id === "string" && typeof v.name === "string" && typeof v.query === "string",
         )
-        .map((v) => ({ id: v.id, name: v.name.slice(0, VIEW_NAME_MAX_LENGTH), query: canonicalQuery(v.query) }))
+        .map((v) => {
+          const base: SavedView = {
+            id: v.id,
+            name: v.name.slice(0, VIEW_NAME_MAX_LENGTH),
+            query: canonicalQuery(v.query),
+          };
+          const columns = sanitizeColumns(v.columns);
+          if (columns) base.columns = columns;
+          return base;
+        })
         .slice(0, MAX_CUSTOM_VIEWS)
     : [];
   const ids = new Set(allViews({ views, defaultViewId: null }).map((v) => v.id));
@@ -222,14 +244,37 @@ const uid = () => `view_${Date.now().toString(36)}${Math.random().toString(36).s
 
 /** Pure state transitions, exported for tests. */
 export const savedViewsReducer = {
-  add(state: SavedViewsState, name: string, query: string): SavedViewsState {
-    const view: SavedView = { id: uid(), name: name.trim(), query: canonicalQuery(query) };
+  add(
+    state: SavedViewsState,
+    name: string,
+    query: string,
+    columns?: TableColumnLayout,
+  ): SavedViewsState {
+    const view: SavedView = {
+      id: uid(),
+      name: name.trim(),
+      query: canonicalQuery(query),
+    };
+    const sanitizedCols = sanitizeColumns(columns);
+    if (sanitizedCols) view.columns = sanitizedCols;
     return { ...state, views: [...state.views, view] };
   },
   rename(state: SavedViewsState, id: string, name: string): SavedViewsState {
     return {
       ...state,
       views: state.views.map((v) => (v.id === id ? { ...v, name: name.trim() } : v)),
+    };
+  },
+  updateColumns(
+    state: SavedViewsState,
+    id: string,
+    columns: TableColumnLayout,
+  ): SavedViewsState {
+    const sanitizedCols = sanitizeColumns(columns);
+    if (!sanitizedCols) return state;
+    return {
+      ...state,
+      views: state.views.map((v) => (v.id === id ? { ...v, columns: sanitizedCols } : v)),
     };
   },
   remove(state: SavedViewsState, id: string): SavedViewsState {
@@ -253,8 +298,11 @@ export function useSavedViews(merchantId: string) {
     state,
     views: allViews(state),
     canAddMore: state.views.length < MAX_CUSTOM_VIEWS,
-    add: (name: string, query: string) => update((s) => savedViewsReducer.add(s, name, query)),
+    add: (name: string, query: string, columns?: TableColumnLayout) =>
+      update((s) => savedViewsReducer.add(s, name, query, columns)),
     rename: (id: string, name: string) => update((s) => savedViewsReducer.rename(s, id, name)),
+    updateColumns: (id: string, columns: TableColumnLayout) =>
+      update((s) => savedViewsReducer.updateColumns(s, id, columns)),
     remove: (id: string) => update((s) => savedViewsReducer.remove(s, id)),
     setDefault: (id: string | null) => update((s) => savedViewsReducer.setDefault(s, id)),
   };

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { createLocalStore } from "./local-store";
+import type { ReportFrequency, ReportSection } from "./data-export";
 
 export const NOTIFICATION_TYPES = {
   payment_received: { icon: "💰", label: "Payment received", href: "/payments" },
@@ -205,4 +206,208 @@ export function useNotificationPolling() {
       if (--pollers === 0) clearInterval(timer);
     };
   }, []);
+}
+
+// ─── Scheduled summary reports ────────────────────────────────────────────────
+
+export interface ReportSchedule {
+  id: string;
+  name: string;
+  frequency: ReportFrequency;
+  /** 0 (Sunday) – 6 (Saturday); only used when frequency === "weekly". */
+  dayOfWeek?: number;
+  /** 1–28; only used when frequency === "monthly". */
+  dayOfMonth?: number;
+  /** HH:MM in UTC (24-hour format). */
+  timeUtc: string;
+  sections: ReportSection[];
+  /** Team member emails and/or external email addresses. */
+  recipients: string[];
+  enabled: boolean;
+  lastSentAt: string | null;
+  nextSendAt: string;
+  createdAt: string;
+}
+
+export const REPORT_WEEKDAYS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function isValidReportEmail(email: string): boolean {
+  return EMAIL_PATTERN.test(email.trim());
+}
+
+/** Validates and normalises a list of recipient email addresses. */
+export function validateReportRecipients(recipients: string[]): {
+  valid: string[];
+  invalid: string[];
+} {
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  const invalid: string[] = [];
+
+  for (const raw of recipients) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (isValidReportEmail(trimmed)) {
+      valid.push(trimmed);
+    } else {
+      invalid.push(trimmed);
+    }
+  }
+
+  return { valid, invalid };
+}
+
+/** Computes the next scheduled UTC ISO timestamp strictly after `from`. */
+export function computeNextReportSend(
+  frequency: ReportFrequency,
+  dayOfWeek: number | undefined,
+  dayOfMonth: number | undefined,
+  timeUtc = "08:00",
+  from: Date = new Date(),
+): string {
+  const [hStr, mStr] = timeUtc.split(":");
+  const hours = Math.min(Math.max(Number(hStr) || 0, 0), 23);
+  const minutes = Math.min(Math.max(Number(mStr) || 0, 0), 59);
+
+  const next = new Date(from);
+  next.setUTCHours(hours, minutes, 0, 0);
+
+  if (frequency === "daily") {
+    if (next <= from) next.setUTCDate(next.getUTCDate() + 1);
+    return next.toISOString();
+  }
+
+  if (frequency === "weekly") {
+    const target = dayOfWeek ?? 1;
+    let diff = (target - next.getUTCDay() + 7) % 7;
+    if (diff === 0 && next <= from) diff = 7;
+    next.setUTCDate(next.getUTCDate() + diff);
+    return next.toISOString();
+  }
+
+  // monthly
+  const target = Math.min(Math.max(dayOfMonth ?? 1, 1), 28);
+  next.setUTCDate(target);
+  if (next <= from) {
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    next.setUTCDate(target);
+  }
+  return next.toISOString();
+}
+
+const DEFAULT_REPORT_SCHEDULES: ReportSchedule[] = [
+  {
+    id: "rpt_weekly_owner",
+    name: "Weekly owner summary",
+    frequency: "weekly",
+    dayOfWeek: 1,
+    timeUtc: "08:00",
+    sections: ["revenue", "refunds", "payouts", "top_customers"],
+    recipients: ["owner@facilpay.io"],
+    enabled: true,
+    lastSentAt: null,
+    nextSendAt: computeNextReportSend("weekly", 1, undefined, "08:00"),
+    createdAt: "2026-09-01T08:00:00.000Z",
+  },
+];
+
+export const reportSchedulesStore = createLocalStore<ReportSchedule[]>(
+  "facilpay_report_schedules",
+  DEFAULT_REPORT_SCHEDULES,
+);
+export const useReportSchedules = reportSchedulesStore.useStore;
+
+export interface ReportScheduleInput {
+  name: string;
+  frequency: ReportFrequency;
+  dayOfWeek?: number;
+  dayOfMonth?: number;
+  timeUtc: string;
+  sections: ReportSection[];
+  recipients: string[];
+  enabled: boolean;
+}
+
+export function addReportSchedule(input: ReportScheduleInput): ReportSchedule {
+  const schedule: ReportSchedule = {
+    id: `rpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    name: input.name.trim(),
+    frequency: input.frequency,
+    dayOfWeek: input.frequency === "weekly" ? (input.dayOfWeek ?? 1) : undefined,
+    dayOfMonth: input.frequency === "monthly" ? (input.dayOfMonth ?? 1) : undefined,
+    timeUtc: input.timeUtc || "08:00",
+    sections: [...input.sections],
+    recipients: validateReportRecipients(input.recipients).valid,
+    enabled: input.enabled,
+    lastSentAt: null,
+    nextSendAt: computeNextReportSend(
+      input.frequency,
+      input.dayOfWeek,
+      input.dayOfMonth,
+      input.timeUtc,
+    ),
+    createdAt: new Date().toISOString(),
+  };
+  reportSchedulesStore.set((prev) => [schedule, ...prev]);
+  return schedule;
+}
+
+export function updateReportSchedule(
+  id: string,
+  input: ReportScheduleInput,
+): ReportSchedule | null {
+  let updated: ReportSchedule | null = null;
+  reportSchedulesStore.set((prev) =>
+    prev.map((s) => {
+      if (s.id !== id) return s;
+      updated = {
+        ...s,
+        name: input.name.trim(),
+        frequency: input.frequency,
+        dayOfWeek: input.frequency === "weekly" ? (input.dayOfWeek ?? 1) : undefined,
+        dayOfMonth: input.frequency === "monthly" ? (input.dayOfMonth ?? 1) : undefined,
+        timeUtc: input.timeUtc || "08:00",
+        sections: [...input.sections],
+        recipients: validateReportRecipients(input.recipients).valid,
+        enabled: input.enabled,
+        nextSendAt: computeNextReportSend(
+          input.frequency,
+          input.dayOfWeek,
+          input.dayOfMonth,
+          input.timeUtc,
+        ),
+      };
+      return updated;
+    }),
+  );
+  return updated;
+}
+
+export function toggleReportSchedule(id: string) {
+  reportSchedulesStore.set((prev) =>
+    prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)),
+  );
+}
+
+export function deleteReportSchedule(id: string) {
+  reportSchedulesStore.set((prev) => prev.filter((s) => s.id !== id));
+}
+
+export function recordReportPreviewSent(id: string, sentAt: string = new Date().toISOString()) {
+  reportSchedulesStore.set((prev) =>
+    prev.map((s) => (s.id === id ? { ...s, lastSentAt: sentAt } : s)),
+  );
 }

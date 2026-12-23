@@ -6,6 +6,9 @@
  */
 
 import { createLocalStore } from "./local-store";
+import { INITIAL_PAYMENTS, INITIAL_PAYOUTS, INITIAL_REFUNDS } from "./mockData";
+import { getAnalyticsInsightsFixture } from "./mocks/fixtures";
+import type { AnalyticsRange } from "./types/analytics";
 
 // ─── Export job ───────────────────────────────────────────────────────────────
 
@@ -147,4 +150,155 @@ export function isValidTwoFactorCode(code: string): boolean {
  */
 export function isBusinessNameMatch(input: string, expectedName: string): boolean {
   return input.trim() === expectedName.trim();
+}
+
+// ─── Scheduled report summaries ──────────────────────────────────────────────
+
+export type ReportFrequency = "daily" | "weekly" | "monthly";
+export type ReportSection = "revenue" | "refunds" | "payouts" | "top_customers";
+
+export const REPORT_SECTION_LIST: ReportSection[] = [
+  "revenue",
+  "refunds",
+  "payouts",
+  "top_customers",
+];
+
+export const REPORT_SECTIONS: Record<
+  ReportSection,
+  { label: string; description: string }
+> = {
+  revenue: {
+    label: "Revenue",
+    description: "Total settled payment volume and transaction count.",
+  },
+  refunds: {
+    label: "Refunds",
+    description: "Completed and pending refund totals and counts.",
+  },
+  payouts: {
+    label: "Payouts",
+    description: "Disbursed and in-flight payouts to settlement destinations.",
+  },
+  top_customers: {
+    label: "Top customers",
+    description: "Highest-volume customers during the reporting period.",
+  },
+};
+
+export interface ReportTopCustomerRow {
+  identifier: string;
+  email?: string;
+  paymentCount: number;
+  total: number;
+}
+
+export interface ReportPreviewData {
+  frequency: ReportFrequency;
+  periodLabel: string;
+  generatedAt: string;
+  sections: ReportSection[];
+  revenue?: {
+    totalVolume: number;
+    transactionCount: number;
+    netVolume: number;
+    currency: string;
+  };
+  refunds?: {
+    totalAmount: number;
+    refundCount: number;
+    pendingCount: number;
+    currency: string;
+  };
+  payouts?: {
+    totalAmount: number;
+    payoutCount: number;
+    processingCount: number;
+    currency: string;
+  };
+  topCustomers?: ReportTopCustomerRow[];
+}
+
+const FREQUENCY_TO_RANGE: Record<ReportFrequency, AnalyticsRange> = {
+  daily: "7d",
+  weekly: "7d",
+  monthly: "30d",
+};
+
+const FREQUENCY_SCALE: Record<ReportFrequency, number> = {
+  daily: 0.25,
+  weekly: 1,
+  monthly: 4,
+};
+
+const FREQUENCY_PERIOD_LABELS: Record<ReportFrequency, string> = {
+  daily: "Last 24 hours",
+  weekly: "Last 7 days",
+  monthly: "Last 30 days",
+};
+
+/**
+ * Generates a summary report preview from mock fixture data for the chosen
+ * frequency and sections. Replace with a backend report endpoint when available.
+ */
+export function generateReportPreview(
+  frequency: ReportFrequency,
+  sections: ReportSection[],
+  now: Date = new Date(),
+): ReportPreviewData {
+  const scale = FREQUENCY_SCALE[frequency];
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  const completedPayments = INITIAL_PAYMENTS.filter((p) => p.status === "completed");
+  const baseRevenue = completedPayments.reduce((sum, p) => sum + p.amount, 0);
+  const baseRefunds = INITIAL_REFUNDS.reduce((sum, r) => sum + r.amount, 0);
+  const basePayouts = INITIAL_PAYOUTS.reduce((sum, p) => sum + p.amount, 0);
+
+  const preview: ReportPreviewData = {
+    frequency,
+    periodLabel: FREQUENCY_PERIOD_LABELS[frequency],
+    generatedAt: now.toISOString(),
+    sections: [...sections],
+  };
+
+  if (sections.includes("revenue")) {
+    const totalVolume = round2(baseRevenue * scale);
+    const totalRefundsForNet = round2(baseRefunds * scale);
+    preview.revenue = {
+      totalVolume,
+      transactionCount: Math.max(1, Math.round(completedPayments.length * scale)),
+      netVolume: round2(Math.max(0, totalVolume - totalRefundsForNet)),
+      currency: "USDC",
+    };
+  }
+
+  if (sections.includes("refunds")) {
+    preview.refunds = {
+      totalAmount: round2(baseRefunds * scale),
+      refundCount: Math.max(0, Math.round(INITIAL_REFUNDS.length * scale)),
+      pendingCount: INITIAL_REFUNDS.filter((r) => r.status === "pending").length,
+      currency: "USDC",
+    };
+  }
+
+  if (sections.includes("payouts")) {
+    preview.payouts = {
+      totalAmount: round2(basePayouts * scale),
+      payoutCount: Math.max(1, Math.round(INITIAL_PAYOUTS.length * scale)),
+      processingCount: INITIAL_PAYOUTS.filter((p) => p.status === "processing").length,
+      currency: "USDC",
+    };
+  }
+
+  if (sections.includes("top_customers")) {
+    const insights = getAnalyticsInsightsFixture(FREQUENCY_TO_RANGE[frequency]);
+    preview.topCustomers = insights.topCustomers.slice(0, 5).map((c) => ({
+      identifier: c.identifier,
+      email: c.email,
+      paymentCount: c.paymentCount,
+      total: c.total,
+    }));
+  }
+
+  return preview;
 }
